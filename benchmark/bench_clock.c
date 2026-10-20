@@ -1,4 +1,5 @@
 #include "../include/os/bench.h"
+#include "../include/os/section.h"
 
 #define DEMCR      (*(volatile uint32_t *)0xE000EDFCu)
 #define DWT_CTRL   (*(volatile uint32_t *)0xE0001000u)
