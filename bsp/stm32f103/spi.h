@@ -1,0 +1,26 @@
+// Low-level SPI transport: GPIO + peripheral setup and byte transfer. Knows
+// nothing about any specific sensor/device -- that's imu.c's job.
+#pragma once
+#include <stdint.h>
+
+typedef enum {
+    SPI_BUS_1, // PA4(CS)/PA5(SCK)/PA6(MISO)/PA7(MOSI), APB2
+    SPI_BUS_2, // PB12(CS)/PB13(SCK)/PB14(MISO)/PB15(MOSI), APB1
+} spi_bus_t;
+
+typedef struct {
+    uint32_t baud_hz;
+    uint8_t  cpol;      // clock polarity: 0 = idle low, 1 = idle high
+    uint8_t  cpha;      // clock phase: 0 = sample on first edge, 1 = sample on second edge
+    uint8_t  lsb_first; // 0 = MSB first, 1 = LSB first
+} spi_config_t;
+
+void spi_init(spi_bus_t bus, const spi_config_t *cfg);
+void spi_transfer(spi_bus_t bus, const uint8_t *tx, uint8_t *rx, uint32_t len); // blocking, full-duplex, CS held low for the whole call; tx or rx may be NULL
+void spi_write(spi_bus_t bus, const uint8_t *tx, uint32_t len);
+void spi_read(spi_bus_t bus, uint8_t *rx, uint32_t len);
+
+// For bring-up: with MOSI jumpered straight to MISO, whatever this sends
+// must come back unchanged. Call from GDB (e.g. `call spi_loopback_byte(0, 0xA5)`)
+// -- bus must already be spi_init()'d.
+uint8_t spi_loopback_byte(spi_bus_t bus, uint8_t tx);

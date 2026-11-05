@@ -106,3 +106,11 @@ uint32_t u32_to_str(uint32_t value, char *out) {
     }
     return len;
 }
+
+uint32_t i32_to_str(int32_t value, char *out) {
+    if (value < 0) {
+        out[0] = '-';
+        return 1 + u32_to_str((uint32_t)(-value), out + 1);
+    }
+    return u32_to_str((uint32_t)value, out);
+}

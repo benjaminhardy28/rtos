@@ -17,7 +17,7 @@ BOARD ?= stm32f103c8t6
 # -------- Paths --------
 BUILD_DIR := build
 ELF       := $(BUILD_DIR)/rtos.elf
-APP_SRC   ?= app/app_main.c
+APP_SRC   ?= app/app.c
 
 ifeq ($(BOARD),stm32f103)
 LD_SCRIPT            := linker/stm32f103.ld
@@ -55,7 +55,36 @@ endif
 
 # -------- Flags --------
 CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I.
-LDFLAGS := -T $(LD_SCRIPT)
+# -ffunction/-fdata-sections + --gc-sections let the linker drop individual
+# unused functions, not just whole unused object files -- needed now that
+# third_party/bmi270_sensor_api vendors far more than we actually call
+# (FOC/OIS/tap/motion detection/... none of which we use).
+CFLAGS  += -ffunction-sections -fdata-sections
+LDFLAGS := -T $(LD_SCRIPT) -Wl,--gc-sections
+
+# -------- CMSIS / ST LL I2C + SPI drivers --------
+# Vendored under third_party/ -- see each dir's LICENSE. Only the LL
+# drivers are pulled in (not full HAL): they're register-level, have no
+# HAL_Init or SysTick dependency, so they don't fight clock.c/kernel/tick.c.
+CMSIS_DIR     := third_party/cmsis_core/include
+CMSIS_DEV_DIR := third_party/cmsis_device_f1/include
+LL_DIR        := third_party/stm32f1xx_ll
+
+CFLAGS += -I$(CMSIS_DIR) -I$(CMSIS_DEV_DIR) -I$(LL_DIR)/inc
+CFLAGS += -DSTM32F103xB -DUSE_FULL_LL_DRIVER
+
+BSP_SRC += $(LL_DIR)/src/stm32f1xx_ll_i2c.c $(LL_DIR)/src/stm32f1xx_ll_spi.c $(LL_DIR)/src/stm32f1xx_ll_rcc.c
+BSP_SRC += third_party/cmsis_device_f1/src/system_stm32f1xx.c
+
+# -------- BMI270 IMU (SPI) --------
+# Bosch's official BMI270 Sensor API, vendored verbatim -- see
+# third_party/bmi270_sensor_api/LICENSE. It owns the chip protocol (reset,
+# DSP config upload, register map); bsp/stm32f103/imu.c is just the SPI
+# read/write/delay platform glue plus our ODR/range choices, and spi.c is
+# hand-written (see its own comment).
+BMI270_API_DIR := third_party/bmi270_sensor_api
+CFLAGS += -I$(BMI270_API_DIR)/inc
+BSP_SRC += bsp/stm32f103/spi.c bsp/stm32f103/imu.c $(BMI270_API_DIR)/src/bmi2.c $(BMI270_API_DIR)/src/bmi270.c
 
 # -------- Sources (edit to match your tree) --------
 SRCS := \
@@ -179,7 +208,7 @@ flash-pi: check-pi
 
 .PHONY: debug-pi
 debug-pi: check-pi
-	arm-none-eabi-gdb build/rtos.elf -ex "target extended-remote localhost:3333"
+	arm-none-eabi-gdb build/rtos.elf -ex "target extended-remote localhost:3333" -ex "monitor reset halt"
 
 # openocd.service on the pi runs with RTT always enabled (see
 # scripts/openocd/stm32f103c8t6_rtt.cfg), listening on port 9090.
