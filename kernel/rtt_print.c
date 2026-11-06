@@ -1,4 +1,4 @@
-#include "rtt_print.h"
+#include "../include/os/rtt_print.h"
 #include "../include/os/rtt.h"
 
 void print_field(const char *label, int16_t value)

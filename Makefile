@@ -156,8 +156,10 @@ SRCS := \
 	arch/arm_cm/port.c \
 	kernel/main.c \
 	kernel/rtt.c \
+	kernel/rtt_print.c \
 	$(APP_SRC) \
-	app/rtt_print.c \
+	app/imu_task.c \
+	app/tof_flow_task.c \
 	benchmark/bench_clock.c \
 	kernel/tick.c \
 	kernel/task.c \

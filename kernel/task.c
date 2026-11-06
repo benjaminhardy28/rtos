@@ -1,6 +1,7 @@
 #include "task.h"
 #include "scheduler.h"
 #include "kalloc.h"
+#include "../include/os/tick.h"
 
 extern void os_port_pendsv_trigger(void);
 
@@ -128,7 +129,7 @@ void os_start(void) { // start the scheduler, picks first task to run
   clock_init(); // real hardware: HSI 8MHz -> HSE+PLL 72MHz before ticks start
 #endif
 
-  systick_init(OS_CPU_HZ, 1000u); // initialize tick timer to generate interrupt every 1ms, pass CPU frequency and desired tick frequency
+  systick_init(OS_CPU_HZ, OS_TICK_HZ); // pass CPU frequency and desired tick frequency
 
   os_schedule();
   g_current = g_next; // first selected task
