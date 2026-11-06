@@ -141,7 +141,9 @@ void spi_read(spi_bus_t bus, uint8_t *rx, uint32_t len)
     spi_transfer(bus, NULL, rx, len);
 }
 
-uint8_t spi_loopback_byte(spi_bus_t bus, uint8_t tx)
+// "used" keeps this past --gc-sections -- nothing in the firmware calls it,
+// it's only ever invoked manually from GDB.
+__attribute__((used)) uint8_t spi_loopback_byte(spi_bus_t bus, uint8_t tx)
 {
     uint8_t rx = 0;
     spi_transfer(bus, &tx, &rx, 1);

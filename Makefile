@@ -61,8 +61,14 @@ CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I.
 # (FOC/OIS/tap/motion detection/... none of which we use).
 CFLAGS  += -ffunction-sections -fdata-sections
 LDFLAGS := -T $(LD_SCRIPT) -Wl,--gc-sections
+# GDB-only debug helpers (spi_loopback_byte, uart_write_then_read_echo) are
+# never called from firmware code, so --gc-sections drops them like any other
+# dead code -- __attribute__((used)) alone doesn't survive section-level GC on
+# this binutils, only compiler-level dead-code elim. -u forces the linker to
+# keep each one as a GC root.
+LDFLAGS += -Wl,-u,spi_loopback_byte -Wl,-u,uart_write_then_read_echo
 
-# -------- CMSIS / ST LL I2C + SPI drivers --------
+# -------- CMSIS / ST LL I2C + SPI + USART drivers --------
 # Vendored under third_party/ -- see each dir's LICENSE. Only the LL
 # drivers are pulled in (not full HAL): they're register-level, have no
 # HAL_Init or SysTick dependency, so they don't fight clock.c/kernel/tick.c.
@@ -74,7 +80,16 @@ CFLAGS += -I$(CMSIS_DIR) -I$(CMSIS_DEV_DIR) -I$(LL_DIR)/inc
 CFLAGS += -DSTM32F103xB -DUSE_FULL_LL_DRIVER
 
 BSP_SRC += $(LL_DIR)/src/stm32f1xx_ll_i2c.c $(LL_DIR)/src/stm32f1xx_ll_spi.c $(LL_DIR)/src/stm32f1xx_ll_rcc.c
+BSP_SRC += $(LL_DIR)/src/stm32f1xx_ll_usart.c
 BSP_SRC += third_party/cmsis_device_f1/src/system_stm32f1xx.c
+
+# -------- MicoAir MTF-02P (UART, MSPv2 protocol) --------
+# uart.c is USART1 + an ISR-fed ring buffer (see its own comment for why RX
+# needs an interrupt here, unlike SPI/I2C). mspv2.c is a hand-written parser
+# for the module's actual on-wire protocol, confirmed by capturing raw bytes
+# and verifying frame format, CRC8-DVB-S2 checksums, and payload layout
+# against INAV's own source (see mspv2.c's header comment).
+BSP_SRC += bsp/stm32f103/uart.c bsp/stm32f103/mspv2.c
 
 # -------- BMI270 IMU (SPI) --------
 # Bosch's official BMI270 Sensor API, vendored verbatim -- see
@@ -93,6 +108,7 @@ SRCS := \
 	kernel/main.c \
 	kernel/rtt.c \
 	$(APP_SRC) \
+	app/rtt_print.c \
 	benchmark/bench_clock.c \
 	kernel/tick.c \
 	kernel/task.c \
