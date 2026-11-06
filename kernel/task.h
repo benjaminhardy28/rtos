@@ -2,7 +2,7 @@
 
 #include <stdint.h>
 #include "../arch/arm_cm/port.h"
-#include "../bsp/stm32f103/systick.h"
+#include "systick.h" // resolved against $(BSP_DIR) by the Makefile -- board-agnostic, not F103-specific
 #include "../include/os/task.h"
 #include "../include/os/mutex.h"
 #include <stddef.h>

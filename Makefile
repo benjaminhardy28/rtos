@@ -7,11 +7,9 @@ OBJDUMP := arm-none-eabi-objdump
 RENODE  := renode
 
 # -------- Target --------
-CPU   := cortex-m3
-
 # Board to build/debug/flash. stm32f103c8t6 is the real Blue Pill
 # hardware; override with BOARD=stm32f103 for the Renode-only high-density
-# variant.
+# variant, or BOARD=stm32f411 for the Black Pill (STM32F411CEU6).
 BOARD ?= stm32f103c8t6
 
 # -------- Paths --------
@@ -19,42 +17,92 @@ BUILD_DIR := build
 ELF       := $(BUILD_DIR)/rtos.elf
 APP_SRC   ?= app/app.c
 
+# CPU, the linker script, the per-board BSP directory, and which vendor
+# CMSIS/LL tree to pull in all vary together per board -- BSP_DIR in
+# particular is what lets the shared sections below (UART/MSPv2, SPI/IMU)
+# resolve to the right board's driver files instead of a hardcoded path.
 ifeq ($(BOARD),stm32f103)
-LD_SCRIPT            := linker/stm32f103.ld
-BSP_SRC               := bsp/stm32f103/systick.c
+CPU                   := cortex-m3
+LD_SCRIPT             := linker/stm32f103.ld
+BSP_DIR               := bsp/stm32f103
+BSP_SRC               := $(BSP_DIR)/systick.c
 RENODE_RUN_SCRIPT     := scripts/renode/stm32f103_run.resc
 RENODE_DEBUG_SCRIPT   := scripts/renode/stm32f103_debug.resc
+CMSIS_DEV_DIR         := third_party/cmsis_device_f1/include
+LL_DIR                := third_party/stm32f1xx_ll
+CHIP_CFLAGS           := -DSTM32F103xB
+SYSTEM_SRC            := third_party/cmsis_device_f1/src/system_stm32f1xx.c
+LL_SRC                := $(LL_DIR)/src/stm32f1xx_ll_i2c.c $(LL_DIR)/src/stm32f1xx_ll_spi.c \
+                          $(LL_DIR)/src/stm32f1xx_ll_rcc.c $(LL_DIR)/src/stm32f1xx_ll_usart.c
 else ifeq ($(BOARD),stm32f103c8t6)
-LD_SCRIPT            := linker/stm32f103c8t6.ld
-BSP_SRC               := bsp/stm32f103/systick.c
+CPU                   := cortex-m3
+LD_SCRIPT             := linker/stm32f103c8t6.ld
+BSP_DIR               := bsp/stm32f103
+BSP_SRC               := $(BSP_DIR)/systick.c
 RENODE_RUN_SCRIPT     := scripts/renode/stm32f103c8t6_run.resc
 RENODE_DEBUG_SCRIPT   := scripts/renode/stm32f103c8t6_debug.resc
+CMSIS_DEV_DIR         := third_party/cmsis_device_f1/include
+LL_DIR                := third_party/stm32f1xx_ll
+CHIP_CFLAGS           := -DSTM32F103xB
+SYSTEM_SRC            := third_party/cmsis_device_f1/src/system_stm32f1xx.c
+LL_SRC                := $(LL_DIR)/src/stm32f1xx_ll_i2c.c $(LL_DIR)/src/stm32f1xx_ll_spi.c \
+                          $(LL_DIR)/src/stm32f1xx_ll_rcc.c $(LL_DIR)/src/stm32f1xx_ll_usart.c
+else ifeq ($(BOARD),stm32f411)
+CPU                   := cortex-m4
+LD_SCRIPT             := linker/stm32f411.ld
+BSP_DIR               := bsp/stm32f411
+BSP_SRC               := $(BSP_DIR)/systick.c
+RENODE_RUN_SCRIPT     := scripts/renode/stm32f411_run.resc
+RENODE_DEBUG_SCRIPT   := scripts/renode/stm32f411_debug.resc
+CMSIS_DEV_DIR         := third_party/cmsis_device_f4/include
+LL_DIR                := third_party/stm32f4xx_ll
+CHIP_CFLAGS           := -DSTM32F411xE -mfloat-abi=soft
+SYSTEM_SRC            := third_party/cmsis_device_f4/src/system_stm32f4xx.c
+# Milestone 1 (soft-float): spi.c/uart.c/clock.c are hand-rolled raw-register
+# code, not LL -- the LL driver tree is vendored for future use but nothing
+# calls into it yet, so nothing from $(LL_DIR)/src goes into the build.
+LL_SRC                :=
 else
-$(error Unknown BOARD '$(BOARD)' -- expected stm32f103 or stm32f103c8t6)
+$(error Unknown BOARD '$(BOARD)' -- expected stm32f103, stm32f103c8t6, or stm32f411)
 endif
 
 # -------- Real hardware clock bring-up --------
-# HW=1 (default): compiles in bsp/stm32f103/clock.c and runs real
-# HSE+PLL bring-up to 72MHz before the scheduler starts ticking --
-# correct for the real Blue Pill, which is the default BOARD.
+# HW=1 (default): compiles in $(BSP_DIR)/clock.c and runs real HSE+PLL
+# bring-up before the scheduler starts ticking -- correct for real
+# hardware, which is what the default BOARD (stm32f103c8t6) is.
 #
-# HW=0: boots on the reset-default 8MHz HSI. Forced regardless of any
-# override when BOARD=stm32f103 (Renode-only) -- Renode's platform
-# files don't model RCC, so an HSERDY/PLLRDY poll there spins forever.
+# HW=0: boots on the reset-default HSI, no PLL. Forced regardless of any
+# override when BOARD=stm32f103 (Renode-only) -- Renode's platform files
+# don't model RCC, so an HSERDY/PLLRDY poll there spins forever. Not yet
+# forced for stm32f411 -- no Renode platform file exists for it yet (see
+# scripts/renode/), so this path is untested; the 16MHz figure is the F411's
+# real HSI reset value, not yet reconciled against any simulator.
 HW ?= 1
 ifeq ($(BOARD),stm32f103)
 override HW := 0
 endif
 
 ifeq ($(HW),1)
-BSP_SRC += bsp/stm32f103/clock.c
+BSP_SRC += $(BSP_DIR)/clock.c
+ifeq ($(BOARD),stm32f411)
+CFLAGS  += -DOS_HW_CLOCK_INIT -DOS_CPU_HZ=100000000u
+else
 CFLAGS  += -DOS_HW_CLOCK_INIT -DOS_CPU_HZ=72000000u
+endif
+else
+ifeq ($(BOARD),stm32f411)
+CFLAGS  += -DOS_CPU_HZ=16000000u
 else
 CFLAGS  += -DOS_CPU_HZ=25000000u
 endif
+endif
 
 # -------- Flags --------
-CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I.
+CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I. -I$(BSP_DIR)
+# $(BSP_DIR) above is what lets kernel/task.h and app.c #include "systick.h"/
+# "imu.h"/etc. by bare name and have it resolve to the right board's BSP --
+# same pattern spi.c already uses for CMSIS/LL headers (see CMSIS_DEV_DIR/
+# LL_DIR below), not a new convention.
 # -ffunction/-fdata-sections + --gc-sections let the linker drop individual
 # unused functions, not just whole unused object files -- needed now that
 # third_party/bmi270_sensor_api vendors far more than we actually call
@@ -72,34 +120,35 @@ LDFLAGS += -Wl,-u,spi_loopback_byte -Wl,-u,uart_write_then_read_echo
 # Vendored under third_party/ -- see each dir's LICENSE. Only the LL
 # drivers are pulled in (not full HAL): they're register-level, have no
 # HAL_Init or SysTick dependency, so they don't fight clock.c/kernel/tick.c.
-CMSIS_DIR     := third_party/cmsis_core/include
-CMSIS_DEV_DIR := third_party/cmsis_device_f1/include
-LL_DIR        := third_party/stm32f1xx_ll
+# CMSIS_DIR (core_cmX.h, cmsis_gcc.h, ...) is shared across every board --
+# CMSIS_DEV_DIR/LL_DIR/CHIP_CFLAGS/SYSTEM_SRC/LL_SRC are set per board above.
+CMSIS_DIR := third_party/cmsis_core/include
 
 CFLAGS += -I$(CMSIS_DIR) -I$(CMSIS_DEV_DIR) -I$(LL_DIR)/inc
-CFLAGS += -DSTM32F103xB -DUSE_FULL_LL_DRIVER
+CFLAGS += $(CHIP_CFLAGS) -DUSE_FULL_LL_DRIVER
 
-BSP_SRC += $(LL_DIR)/src/stm32f1xx_ll_i2c.c $(LL_DIR)/src/stm32f1xx_ll_spi.c $(LL_DIR)/src/stm32f1xx_ll_rcc.c
-BSP_SRC += $(LL_DIR)/src/stm32f1xx_ll_usart.c
-BSP_SRC += third_party/cmsis_device_f1/src/system_stm32f1xx.c
+BSP_SRC += $(LL_SRC)
+BSP_SRC += $(SYSTEM_SRC)
 
 # -------- MicoAir MTF-02P (UART, MSPv2 protocol) --------
 # uart.c is USART1 + an ISR-fed ring buffer (see its own comment for why RX
 # needs an interrupt here, unlike SPI/I2C). mspv2.c is a hand-written parser
 # for the module's actual on-wire protocol, confirmed by capturing raw bytes
 # and verifying frame format, CRC8-DVB-S2 checksums, and payload layout
-# against INAV's own source (see mspv2.c's header comment).
-BSP_SRC += bsp/stm32f103/uart.c bsp/stm32f103/mspv2.c
+# against INAV's own source (see mspv2.c's header comment). Both files are
+# identical across bsp/stm32f103 and bsp/stm32f411 today -- $(BSP_DIR) picks
+# the board-correct copy rather than hardcoding one.
+BSP_SRC += $(BSP_DIR)/uart.c $(BSP_DIR)/mspv2.c
 
 # -------- BMI270 IMU (SPI) --------
 # Bosch's official BMI270 Sensor API, vendored verbatim -- see
 # third_party/bmi270_sensor_api/LICENSE. It owns the chip protocol (reset,
-# DSP config upload, register map); bsp/stm32f103/imu.c is just the SPI
+# DSP config upload, register map); $(BSP_DIR)/imu.c is just the SPI
 # read/write/delay platform glue plus our ODR/range choices, and spi.c is
 # hand-written (see its own comment).
 BMI270_API_DIR := third_party/bmi270_sensor_api
 CFLAGS += -I$(BMI270_API_DIR)/inc
-BSP_SRC += bsp/stm32f103/spi.c bsp/stm32f103/imu.c $(BMI270_API_DIR)/src/bmi2.c $(BMI270_API_DIR)/src/bmi270.c
+BSP_SRC += $(BSP_DIR)/spi.c $(BSP_DIR)/imu.c $(BMI270_API_DIR)/src/bmi2.c $(BMI270_API_DIR)/src/bmi270.c
 
 # -------- Sources (edit to match your tree) --------
 SRCS := \

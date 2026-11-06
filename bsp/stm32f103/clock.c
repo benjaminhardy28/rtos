@@ -1,12 +1,6 @@
 // RCC (Reset and Clock Control) bring-up for real STM32F103 silicon: HSE 8MHz
 // crystal -> PLL x9 -> 72MHz SYSCLK, the chip's rated max.
-//
-// Only meaningful on real hardware. Renode's platform files
-// (scripts/renode/*.repl) don't model RCC at all -- an unmapped register read
-// there returns 0 forever, so the HSERDY/PLLRDY/SWS polls below would spin
-// forever and hang the boot. This file is only compiled/called when building
-// with HW=1 (see Makefile); the default Renode build never touches RCC and
-// stays on the fixed frequency Renode's SysTick/DWT models assume.
+
 #include "clock.h"
 
 #define RCC_CR    (*(volatile uint32_t *)0x40021000u)
