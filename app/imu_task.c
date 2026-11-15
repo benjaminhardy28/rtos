@@ -45,10 +45,10 @@ void imu_task(void *arg)
         print_field("gz:", sample.gz);
         os_rtt_puts("\n");
 
-        // Gyroscope: 800 Hz (every 1.25 ms)
-        // Accelerometer: 200 Hz (every 5 ms)
-        // Gyoscope is the most important data for flight loop. Sleep for 1ms (lowest possible time)
-        // Acceleration data will change every ~5 task runs
-        os_delay_ticks(os_ticks_from_ms(1));
+        // Gyroscope: 1600 Hz (every 625us), accelerometer: 200 Hz (every
+        // 5 ms). Blocks on the BMI270's INT1 data-ready pulse (see
+        // imu_wait_for_sample()) instead of polling a fixed OS tick delay,
+        // so this wakes at the sensor's own rate rather than the 1kHz tick.
+        imu_wait_for_sample();
     }
 }

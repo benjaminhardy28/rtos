@@ -32,6 +32,11 @@ void SysTick_Handler(void)    __attribute__((weak, alias("Default_Handler")));
 // 115200 baud bytes arrive every ~87us, far faster than the 1ms tick can poll.
 void USART1_IRQHandler(void);
 
+// EXTI1_IRQHandler is a real (non-weak) handler defined in bsp/stm32f411/imu.c
+// -- fires on the BMI270's INT1 data-ready pulse (PA1/EXTI1), letting
+// imu_task wake on actual new-sample events instead of polling on the OS tick.
+void EXTI1_IRQHandler(void);
+
 __attribute__((section(".isr_vector"))) // place vector table in special section for vector table, defined at address 0x0
 const isr_t isr_vector[] = {
   (isr_t)&_estack,
@@ -47,7 +52,8 @@ const isr_t isr_vector[] = {
   0,
   PendSV_Handler,
   SysTick_Handler,
-  [16 ... 52] = Default_Handler, // IRQ0-36 (STM32F103 peripherals before USART1) -- unused, never enabled in NVIC
+  [16 ... 52] = Default_Handler, // IRQ0-36 -- unused, never enabled in NVIC (except EXTI1 below)
+  [23] = EXTI1_IRQHandler,       // EXTI1_IRQn = 7 -> vector index 16+7
   [53] = USART1_IRQHandler,      // USART1_IRQn = 37 -> vector index 16+37
 };
 

@@ -16,3 +16,8 @@ int imu_init(spi_bus_t bus);
 
 // imu_init() must have succeeded first.
 void imu_read(imu_sample_t *out);
+
+// imu_init() must have succeeded first. Blocks the calling task until the
+// BMI270's INT1 data-ready pulse wakes it (see EXTI1_IRQHandler in imu.c) --
+// replaces polling imu_read() on a fixed OS tick delay.
+void imu_wait_for_sample(void);
