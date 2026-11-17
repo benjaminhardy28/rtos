@@ -206,7 +206,7 @@ SRCS := \
 
 OBJS := $(SRCS:%.c=$(BUILD_DIR)/%.o)
 
-.PHONY: build check-board renode renode-debug debug sections segments symbols disasm clean
+.PHONY: build check-board bench-sched renode renode-debug debug sections segments symbols disasm clean
 
 # ---------- Build ----------
 BOARD_MARKER := $(BUILD_DIR)/.board_marker
@@ -222,6 +222,12 @@ check-board:
 	echo "$(BUILD_ID)" > $(BOARD_MARKER)
 
 build: check-board $(ELF)
+
+# Context-switch benchmark: same kernel/BSP, app swapped for the os_yield
+# ping-pong in benchmark/bench_yield_app.c (BOARD/HW overrides pass through).
+# check-board sees the APP_SRC change and cleans the stale build automatically.
+bench-sched:
+	$(MAKE) build APP_SRC=benchmark/bench_yield_app.c
 
 $(BUILD_DIR)/%.o: %.c
 	mkdir -p $(dir $@)
