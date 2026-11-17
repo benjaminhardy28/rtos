@@ -53,6 +53,13 @@ void imu_task(void *arg)
         print_field_u32("IMU read_cyc:", read_cycles);
         print_field_u32("IMU read_us:", read_cycles / (OS_CPU_HZ / 1000000u));
         print_field_u32("IMU wake_cyc:", wake_cycles);
+        // Of read_cycles above, this is how much of it was spent off-core
+        // (blocked in spi1_transfer_dma() while DMA ran) rather than
+        // actually executing imu_task -- the window freed up for
+        // tof_flow_task. read_cycles minus this is everything else: the
+        // DMA setup, the two context switches themselves, and the Bosch
+        // driver's non-SPI overhead.
+        print_field_u32("IMU dma_wait_cyc:", g_spi1_dma_wait_cycles);
         os_rtt_puts("\n");
 
         // Gyroscope: 1600 Hz (every 625us), accelerometer: 200 Hz (every

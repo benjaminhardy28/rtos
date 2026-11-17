@@ -79,7 +79,16 @@ static int8_t platform_read(uint8_t reg_addr, uint8_t *data, uint32_t len, void 
     for (i = 1; i < total; i++) {
         tx[i] = 0xFFu;
     }
-    spi_transfer(bus, tx, rx, total);
+    // DMA frees imu_task's core for the ~625us gyro sample period's other
+    // work (tof_flow_task) instead of spin-polling SPI->SR for the whole
+    // transfer -- see spi.h's comment on spi1_transfer_dma(). Only wired
+    // up for SPI1 (DMA2 Stream2/3); SPI_BUS_2 callers still get the plain
+    // polled path.
+    if (bus == SPI_BUS_1) {
+        spi1_transfer_dma(tx, rx, total);
+    } else {
+        spi_transfer(bus, tx, rx, total);
+    }
     for (i = 0; i < len; i++) {
         data[i] = rx[1 + i];
     }

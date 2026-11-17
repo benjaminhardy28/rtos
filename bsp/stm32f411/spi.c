@@ -18,6 +18,8 @@
 // spi_transfer() can toggle CS by hand around each call and callers don't
 // need to manage it themselves.
 #include "spi.h"
+#include "../../include/os/semaphore.h"
+#include "../../include/os/bench.h"
 #include <stddef.h>
 
 #define RCC_AHB1ENR (*(volatile uint32_t *)0x40023830u)
@@ -26,6 +28,7 @@
 
 #define RCC_AHB1ENR_GPIOAEN (1u << 0)
 #define RCC_AHB1ENR_GPIOBEN (1u << 1)
+#define RCC_AHB1ENR_DMA2EN  (1u << 22)
 #define RCC_APB1ENR_SPI2EN  (1u << 14)
 #define RCC_APB2ENR_SPI1EN  (1u << 12)
 
@@ -70,6 +73,55 @@ typedef struct {
 #define SPI_SR_RXNE (1u << 0)
 #define SPI_SR_TXE  (1u << 1)
 #define SPI_SR_BSY  (1u << 7)
+
+#define SPI_CR2_RXDMAEN (1u << 0)
+#define SPI_CR2_TXDMAEN (1u << 1)
+
+// DMA2 Stream2 (SPI1_RX) / Stream3 (SPI1_TX), both channel 3 -- RM0383's
+// DMA2 request mapping table, confirmed against ST's own AN4031 example
+// (same pairing). Hand-rolled register access like the rest of this file;
+// no generic DMA abstraction since spi1_transfer_dma() below is the only
+// user and it only ever drives these two streams.
+typedef struct {
+    volatile uint32_t CR;
+    volatile uint32_t NDTR;
+    volatile uint32_t PAR;
+    volatile uint32_t M0AR;
+    volatile uint32_t M1AR;
+    volatile uint32_t FCR;
+} dma_stream_regs_t;
+
+#define DMA2_BASE    0x40026400u
+#define DMA2_LIFCR   (*(volatile uint32_t *)(DMA2_BASE + 0x08u)) // low interrupt flag clear register (covers streams 0-3)
+#define DMA2_STREAM2 ((dma_stream_regs_t *)(DMA2_BASE + 0x10u + 2u * 0x18u))
+#define DMA2_STREAM3 ((dma_stream_regs_t *)(DMA2_BASE + 0x10u + 3u * 0x18u))
+
+#define DMA_SxCR_EN       (1u << 0)
+#define DMA_SxCR_DIR_M2P  (1u << 6)  // 01: memory-to-peripheral (TX stream only; RX stream wants 00, peripheral-to-memory)
+#define DMA_SxCR_TCIE     (1u << 4)
+#define DMA_SxCR_MINC     (1u << 10)
+#define DMA_SxCR_CHSEL_3  (3u << 25) // channel select field is bits 25:27
+
+// Clears all 5 status flags (FEIF/DMEIF/TEIF/HTIF/TCIF) for one stream in
+// LIFCR -- each stream owns a 6-bit group (1 reserved bit) starting at
+// bit 16*(stream-2) within streams 2-3's half of the register.
+#define DMA_LIFCR_STREAM2_MASK (0x3Fu << 16)
+#define DMA_LIFCR_STREAM3_MASK (0x3Fu << 22)
+#define DMA_LIFCR_CTCIF2       (1u << 21)
+
+#define NVIC_ISER1              (*(volatile uint32_t *)0xE000E104u) // covers IRQ32-63
+#define DMA2_STREAM2_IRQ_BIT    (1u << (58u - 32u))                 // DMA2_Stream2_IRQn == 58
+
+// Given to by DMA2_Stream2_IRQHandler when the RX stream's transfer
+// completes -- spi1_transfer_dma() blocks on this instead of busy-polling
+// SPI->SR the way spi_transfer() does.
+static os_sem_t g_spi1_dma_done;
+
+// Wall-clock cycles spent inside os_sem_take(&g_spi1_dma_done) on the last
+// call -- i.e. how long the calling task was off-core while the DMA ran,
+// the window freed up for other tasks to use. Non-static/exposed via
+// spi.h so imu_task.c can print it, same as imu.c's g_imu_int1_cycle.
+volatile uint32_t g_spi1_dma_wait_cycles;
 
 #define GPIO_MODE_OUTPUT (1u)
 #define GPIO_MODE_AF     (2u)
@@ -147,6 +199,13 @@ void spi_init(spi_bus_t bus, const spi_config_t *cfg)
         gpio = GPIOA;
         cs_pin = 4; sck_pin = 5; miso_pin = 6; mosi_pin = 7;
         pclk_hz = OS_CPU_HZ;
+
+        // DMA2 Stream2/3 back spi1_transfer_dma() -- set up here rather
+        // than lazily in that function since it's a one-shot per-bus init,
+        // same as the GPIO/SPI clock enables right above.
+        RCC_AHB1ENR |= RCC_AHB1ENR_DMA2EN;
+        os_sem_init(&g_spi1_dma_done, 0);
+        NVIC_ISER1 |= DMA2_STREAM2_IRQ_BIT;
     } else {
         RCC_AHB1ENR |= RCC_AHB1ENR_GPIOBEN;
         RCC_APB1ENR |= RCC_APB1ENR_SPI2EN;
@@ -197,6 +256,62 @@ void spi_transfer(spi_bus_t bus, const uint8_t *tx, uint8_t *rx, uint32_t len)
     }
     while (spi->SR & SPI_SR_BSY) {}
     cs_set(bus, 1);
+}
+
+// Fires when DMA2 Stream2 (SPI1_RX) finishes writing the last received
+// byte to memory -- at that point the whole transfer is done (the RX
+// side can't complete a byte before its final bit has actually been
+// shifted in over MISO, unlike the TX side which can signal "complete"
+// one byte-time early). spi1_transfer_dma() still checks SPI->SR.BSY
+// before releasing CS, same as spi_transfer(), as cheap insurance.
+void DMA2_Stream2_IRQHandler(void)
+{
+    DMA2_LIFCR = DMA_LIFCR_CTCIF2;
+    os_sem_give(&g_spi1_dma_done);
+}
+
+void spi1_transfer_dma(const uint8_t *tx, uint8_t *rx, uint32_t len)
+{
+    spi_regs_t *spi = SPI1_REGS;
+    dma_stream_regs_t *rx_stream = DMA2_STREAM2;
+    dma_stream_regs_t *tx_stream = DMA2_STREAM3;
+
+    cs_set(SPI_BUS_1, 0);
+
+    // Streams must be disabled before their config registers can be
+    // rewritten; EN is hardware-cleared on completion, but disable+wait
+    // explicitly anyway rather than assume the previous call already left
+    // it clear.
+    rx_stream->CR &= ~DMA_SxCR_EN;
+    while (rx_stream->CR & DMA_SxCR_EN) {}
+    tx_stream->CR &= ~DMA_SxCR_EN;
+    while (tx_stream->CR & DMA_SxCR_EN) {}
+    DMA2_LIFCR = DMA_LIFCR_STREAM2_MASK | DMA_LIFCR_STREAM3_MASK;
+
+    rx_stream->PAR  = (uint32_t)(uintptr_t)&spi->DR;
+    rx_stream->M0AR = (uint32_t)(uintptr_t)rx;
+    rx_stream->NDTR = len;
+    rx_stream->CR   = DMA_SxCR_CHSEL_3 | DMA_SxCR_MINC | DMA_SxCR_TCIE; // DIR left at 00: peripheral-to-memory
+
+    tx_stream->PAR  = (uint32_t)(uintptr_t)&spi->DR;
+    tx_stream->M0AR = (uint32_t)(uintptr_t)tx;
+    tx_stream->NDTR = len;
+    tx_stream->CR   = DMA_SxCR_CHSEL_3 | DMA_SxCR_MINC | DMA_SxCR_DIR_M2P;
+
+    rx_stream->CR |= DMA_SxCR_EN;
+    tx_stream->CR |= DMA_SxCR_EN;
+
+    spi->CR2 |= SPI_CR2_RXDMAEN;
+    spi->CR2 |= SPI_CR2_TXDMAEN; // last: SPI->SR.TXE is already set (idle bus), so this kicks the first byte out immediately
+
+    uint32_t wait_start = os_bench_clock_now();
+    os_sem_take(&g_spi1_dma_done);
+    g_spi1_dma_wait_cycles = os_bench_clock_now() - wait_start;
+
+    spi->CR2 &= ~(SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN);
+
+    while (spi->SR & SPI_SR_BSY) {}
+    cs_set(SPI_BUS_1, 1);
 }
 
 void spi_write(spi_bus_t bus, const uint8_t *tx, uint32_t len)

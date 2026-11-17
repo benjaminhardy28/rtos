@@ -26,6 +26,13 @@ void DebugMon_Handler(void)   __attribute__((weak, alias("Default_Handler")));
 void PendSV_Handler(void)     __attribute__((weak, alias("Default_Handler")));
 void SysTick_Handler(void)    __attribute__((weak, alias("Default_Handler")));
 
+// Weak (unlike EXTI1_IRQHandler/USART1_IRQHandler below, which every board's
+// BSP implements): only bsp/stm32f411/spi.c defines a real
+// DMA2_Stream2_IRQHandler, backing spi1_transfer_dma(). Other boards never
+// enable this IRQ in NVIC, so falling back to Default_Handler here is
+// harmless -- it just keeps this shared startup.c linking for them.
+void DMA2_Stream2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+
 // USART1_IRQHandler is a real (non-weak) handler defined in bsp/stm32f103/uart.c
 // -- the first peripheral interrupt in this RTOS. Everything else (SPI, I2C)
 // is polled synchronously within task context; USART1 needs an ISR because at
@@ -52,9 +59,10 @@ const isr_t isr_vector[] = {
   0,
   PendSV_Handler,
   SysTick_Handler,
-  [16 ... 52] = Default_Handler, // IRQ0-36 -- unused, never enabled in NVIC (except EXTI1 below)
+  [16 ... 73] = Default_Handler, // IRQ0-57 -- unused, never enabled in NVIC (except EXTI1/USART1 below)
   [23] = EXTI1_IRQHandler,       // EXTI1_IRQn = 7 -> vector index 16+7
   [53] = USART1_IRQHandler,      // USART1_IRQn = 37 -> vector index 16+37
+  [74] = DMA2_Stream2_IRQHandler, // DMA2_Stream2_IRQn = 58 -> vector index 16+58
 };
 
 static void os_copy_words(uint32_t *dst, const uint32_t *src, uint32_t *end)
