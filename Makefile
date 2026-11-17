@@ -9,7 +9,8 @@ RENODE  := renode
 # -------- Target --------
 # Board to build/debug/flash. stm32f103c8t6 is the real Blue Pill
 # hardware; override with BOARD=stm32f103 for the Renode-only high-density
-# variant, or BOARD=stm32f411 for the Black Pill (STM32F411CEU6).
+# variant, BOARD=stm32f411 for the Black Pill (STM32F411CEU6), or
+# BOARD=stm32f405 for the STM32F405RGT6.
 BOARD ?= stm32f103c8t6
 
 # -------- Paths --------
@@ -62,8 +63,28 @@ SYSTEM_SRC            := third_party/cmsis_device_f4/src/system_stm32f4xx.c
 # code, not LL -- the LL driver tree is vendored for future use but nothing
 # calls into it yet, so nothing from $(LL_DIR)/src goes into the build.
 LL_SRC                :=
+else ifeq ($(BOARD),stm32f405)
+CPU                   := cortex-m4
+LD_SCRIPT             := linker/stm32f405.ld
+BSP_DIR               := bsp/stm32f405
+BSP_SRC               := $(BSP_DIR)/systick.c
+RENODE_RUN_SCRIPT     := scripts/renode/stm32f405_run.resc
+RENODE_DEBUG_SCRIPT   := scripts/renode/stm32f405_debug.resc
+CMSIS_DEV_DIR         := third_party/cmsis_device_f4/include
+LL_DIR                := third_party/stm32f4xx_ll
+# HSE_VALUE: 8MHz crystal (the usual choice on F405 boards), not the 25MHz
+# default baked into the vendor headers -- LL_RCC_GetSystemClocksFreq() uses
+# it to compute PCLK1/PCLK2 for the SPI/USART baud math in bsp/stm32f405,
+# and it must match the M=8 divider in bsp/stm32f405/clock.c.
+CHIP_CFLAGS           := -DSTM32F405xx -DHSE_VALUE=8000000u -mfloat-abi=soft
+SYSTEM_SRC            := third_party/cmsis_device_f4/src/system_stm32f4xx.c
+# Unlike the F411 BSP (hand-rolled raw-register SPI/UART, written before the
+# F4 LL tree was vendored), this BSP follows the F103 pattern and drives
+# SPI/USART/GPIO through ST's LL drivers.
+LL_SRC                := $(LL_DIR)/src/stm32f4xx_ll_gpio.c $(LL_DIR)/src/stm32f4xx_ll_spi.c \
+                          $(LL_DIR)/src/stm32f4xx_ll_rcc.c $(LL_DIR)/src/stm32f4xx_ll_usart.c
 else
-$(error Unknown BOARD '$(BOARD)' -- expected stm32f103, stm32f103c8t6, or stm32f411)
+$(error Unknown BOARD '$(BOARD)' -- expected stm32f103, stm32f103c8t6, stm32f411, or stm32f405)
 endif
 
 # -------- Real hardware clock bring-up --------
@@ -86,11 +107,15 @@ ifeq ($(HW),1)
 BSP_SRC += $(BSP_DIR)/clock.c
 ifeq ($(BOARD),stm32f411)
 CFLAGS  += -DOS_HW_CLOCK_INIT -DOS_CPU_HZ=100000000u
+else ifeq ($(BOARD),stm32f405)
+CFLAGS  += -DOS_HW_CLOCK_INIT -DOS_CPU_HZ=168000000u
 else
 CFLAGS  += -DOS_HW_CLOCK_INIT -DOS_CPU_HZ=72000000u
 endif
 else
-ifeq ($(BOARD),stm32f411)
+# F4 parts (stm32f411, stm32f405) boot on the 16MHz HSI; see the stm32f411
+# note above about this path being untested under any simulator.
+ifneq (,$(filter $(BOARD),stm32f411 stm32f405))
 CFLAGS  += -DOS_CPU_HZ=16000000u
 else
 CFLAGS  += -DOS_CPU_HZ=25000000u
@@ -109,6 +134,12 @@ CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I. -I$(BSP_DIR)
 # (FOC/OIS/tap/motion detection/... none of which we use).
 CFLAGS  += -ffunction-sections -fdata-sections
 LDFLAGS := -T $(LD_SCRIPT) -Wl,--gc-sections
+# -nostdlib (above) also drops libgcc, the compiler's own runtime helpers --
+# but the F4 LL USART driver's baud math does 64-bit division, which GCC
+# emits as a call to libgcc's __aeabi_uldivmod rather than inline code.
+# Linking libgcc back in is not linking a C library: it only provides these
+# compiler-internal helpers, and --gc-sections keeps out anything unused.
+LDFLAGS += -lgcc
 # GDB-only debug helpers (spi_loopback_byte, uart_write_then_read_echo) are
 # never called from firmware code, so --gc-sections drops them like any other
 # dead code -- __attribute__((used)) alone doesn't survive section-level GC on
@@ -175,7 +206,7 @@ SRCS := \
 
 OBJS := $(SRCS:%.c=$(BUILD_DIR)/%.o)
 
-.PHONY: build check-board bench-sched renode renode-debug debug sections segments symbols disasm clean
+.PHONY: build check-board renode renode-debug debug sections segments symbols disasm clean
 
 # ---------- Build ----------
 BOARD_MARKER := $(BUILD_DIR)/.board_marker
