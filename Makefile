@@ -191,6 +191,7 @@ SRCS := \
 	$(APP_SRC) \
 	app/imu_task.c \
 	app/tof_flow_task.c \
+	app/cpu_stats_task.c \
 	benchmark/bench_clock.c \
 	kernel/tick.c \
 	kernel/task.c \

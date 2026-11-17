@@ -21,9 +21,3 @@ void imu_read(imu_sample_t *out);
 // BMI270's INT1 data-ready pulse wakes it (see EXTI1_IRQHandler in imu.c) --
 // replaces polling imu_read() on a fixed OS tick delay.
 void imu_wait_for_sample(void);
-
-// DWT cycle timestamp taken at EXTI1 ISR entry on the last INT1 pulse;
-// subtract from os_bench_clock_now() after imu_wait_for_sample() returns to
-// get the ISR-to-task wake latency. Only meaningful when the task was
-// actually blocked when the pulse arrived.
-extern volatile uint32_t g_imu_int1_cycle;

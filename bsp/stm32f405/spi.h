@@ -24,8 +24,3 @@ void spi_read(spi_bus_t bus, uint8_t *rx, uint32_t len);
 // must come back unchanged. Call from GDB (e.g. `call spi_loopback_byte(0, 0xA5)`)
 // -- bus must already be spi_init()'d.
 uint8_t spi_loopback_byte(spi_bus_t bus, uint8_t tx);
-
-// app/imu_task.c (shared across boards) prints this. F405 doesn't DMA its
-// SPI reads (see bsp/stm32f411/spi.c's spi1_transfer_dma() for the board
-// that does) -- always 0 here, never written to.
-extern volatile uint32_t g_spi1_dma_wait_cycles;

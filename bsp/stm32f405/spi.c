@@ -159,6 +159,3 @@ __attribute__((used)) uint8_t spi_loopback_byte(spi_bus_t bus, uint8_t tx)
     spi_transfer(bus, &tx, &rx, 1);
     return rx;
 }
-
-// See spi.h -- always 0 on this board.
-volatile uint32_t g_spi1_dma_wait_cycles;

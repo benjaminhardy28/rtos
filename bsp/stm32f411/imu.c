@@ -145,11 +145,8 @@ static void imu_int_gpio_init(void)
     NVIC_ISER0 |= IMU_INT1_IRQ_BIT;
 }
 
-volatile uint32_t g_imu_int1_cycle;
-
 void EXTI1_IRQHandler(void)
 {
-    g_imu_int1_cycle = os_bench_clock_now(); // stamp first so the reading excludes as little of the wake path as possible
     EXTI->PR = (1u << IMU_INT1_PIN); // w1c: clears the pending bit
     os_sem_give(&g_imu_data_ready);
 }

@@ -19,7 +19,6 @@
 // need to manage it themselves.
 #include "spi.h"
 #include "../../include/os/semaphore.h"
-#include "../../include/os/bench.h"
 #include <stddef.h>
 
 #define RCC_AHB1ENR (*(volatile uint32_t *)0x40023830u)
@@ -116,12 +115,6 @@ typedef struct {
 // completes -- spi1_transfer_dma() blocks on this instead of busy-polling
 // SPI->SR the way spi_transfer() does.
 static os_sem_t g_spi1_dma_done;
-
-// Wall-clock cycles spent inside os_sem_take(&g_spi1_dma_done) on the last
-// call -- i.e. how long the calling task was off-core while the DMA ran,
-// the window freed up for other tasks to use. Non-static/exposed via
-// spi.h so imu_task.c can print it, same as imu.c's g_imu_int1_cycle.
-volatile uint32_t g_spi1_dma_wait_cycles;
 
 #define GPIO_MODE_OUTPUT (1u)
 #define GPIO_MODE_AF     (2u)
@@ -304,9 +297,7 @@ void spi1_transfer_dma(const uint8_t *tx, uint8_t *rx, uint32_t len)
     spi->CR2 |= SPI_CR2_RXDMAEN;
     spi->CR2 |= SPI_CR2_TXDMAEN; // last: SPI->SR.TXE is already set (idle bus), so this kicks the first byte out immediately
 
-    uint32_t wait_start = os_bench_clock_now();
     os_sem_take(&g_spi1_dma_done);
-    g_spi1_dma_wait_cycles = os_bench_clock_now() - wait_start;
 
     spi->CR2 &= ~(SPI_CR2_RXDMAEN | SPI_CR2_TXDMAEN);
 

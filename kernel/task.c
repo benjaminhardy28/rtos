@@ -26,7 +26,7 @@ void os_task_exit_trap(void) { // called when a task function returns (this is a
   for (;;) {}
 }
 
-int os_task_create(os_task_priority_t priority, os_task_fn_t entry, void *arg, uint32_t stack_words) {
+int os_task_create(os_task_priority_t priority, os_task_fn_t entry, void *arg, uint32_t stack_words, const char *name) {
   os_tcb_t *tcb;
   uint32_t *stack_mem;
   uint32_t primask;
@@ -64,8 +64,10 @@ int os_task_create(os_task_priority_t priority, os_task_fn_t entry, void *arg, u
     os_kobj_free(tcb);
     return ret;
   }
+  tcb->name = name;
 
   primask = os_port_irq_save();
+  os_task_list_add(tcb); // permanent enumeration link, for os_cpu_report_task() -- separate from the ready queue below, which tcb drops out of while blocked
   os_ready_queue_add(tcb);
   os_schedule();
   if (g_current != NULL && g_next != g_current) {
@@ -118,6 +120,9 @@ int os_task_create_internal(os_tcb_t *tcb, os_task_priority_t priority, os_task_
   tcb->prev = NULL;
   tcb->timeout_next = NULL;
   tcb->timeout_prev = NULL;
+  tcb->all_next = NULL;
+  tcb->name = NULL;
+  tcb->run_cycles = 0u;
   return 0;
 }
 

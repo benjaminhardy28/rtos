@@ -32,6 +32,9 @@ typedef struct os_tcb_t {
   os_mutex_t *blocked_on; // pointer to the mutex the task is waiting on, if any
   uint32_t wake_tick; // tick count at which the task should be woken up (for timeouts)
   int wait_result;
+  struct os_tcb_t *all_next; // permanent link for the all-tasks list (os_task_list_head()) -- enumeration/reporting only, never removed, unlike next/prev above
+  const char *name; // for reporting only (os_cpu_report_task()); not used by the scheduler itself
+  uint32_t run_cycles; // cycles spent as g_current since the last report reset -- see os_commit_switch()
 } os_tcb_t;
 
 extern os_tcb_t *g_current;

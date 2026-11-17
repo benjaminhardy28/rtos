@@ -29,7 +29,7 @@ static void bench_task(void *arg)
 {
     (void)arg;
 
-    os_task_create(OS_TASK_MEDIUM, partner_task, (void *)0, 256);
+    os_task_create(OS_TASK_MEDIUM, partner_task, (void *)0, 256, "partner");
 
     for (;;) {
         uint32_t sum = 0u;
@@ -63,5 +63,5 @@ static void bench_task(void *arg)
 
 void os_app_main(void)
 {
-    os_task_create(OS_TASK_MEDIUM, bench_task, (void *)0, 256);
+    os_task_create(OS_TASK_MEDIUM, bench_task, (void *)0, 256, "bench");
 }

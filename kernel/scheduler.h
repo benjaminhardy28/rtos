@@ -20,6 +20,19 @@ void os_task_queue_remove(os_task_queue_t *queue, os_tcb_t *tcb); // remove TCB 
 os_tcb_t *os_current_tcb(void); // get current running task's TCB
 os_tcb_t *os_next_tcb(void); // get next scheduled task's TCB
 
+// All-tasks list: every task ever created, linked via tcb->all_next, joined
+// once at creation and never removed (unlike the ready/wait queues a task
+// drops out of while blocked) -- walking this is how os_cpu_report_task()
+// enumerates every task, including ones currently blocked.
+void os_task_list_add(os_tcb_t *tcb);
+os_tcb_t *os_task_list_head(void);
+os_tcb_t *os_task_list_next(os_tcb_t *tcb);
+const char *os_task_name(os_tcb_t *tcb);
+
+// Returns tcb->run_cycles accumulated since the last call, resetting it to
+// 0 atomically -- for periodic "% CPU over the last window" reporting.
+uint32_t os_task_reset_run_cycles(os_tcb_t *tcb);
+
 // Ready queue
 void os_ready_queue_add(os_tcb_t *tcb); // add TCB to queue
 void os_ready_queue_remove(os_tcb_t *tcb); // remove TCB from ready queue

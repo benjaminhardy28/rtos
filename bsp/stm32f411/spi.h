@@ -30,12 +30,6 @@ void spi_read(spi_bus_t bus, uint8_t *rx, uint32_t len);
 // have run.
 void spi1_transfer_dma(const uint8_t *tx, uint8_t *rx, uint32_t len);
 
-// Cycles the calling task spent blocked inside spi1_transfer_dma()'s
-// os_sem_take() on the most recent call -- the window freed up for other
-// tasks instead of spin-polling. Set each call, so only meaningful read
-// right after a spi1_transfer_dma() (direct or via platform_read()).
-extern volatile uint32_t g_spi1_dma_wait_cycles;
-
 // For bring-up: with MOSI jumpered straight to MISO, whatever this sends
 // must come back unchanged. Call from GDB (e.g. `call spi_loopback_byte(0, 0xA5)`)
 // -- bus must already be spi_init()'d.

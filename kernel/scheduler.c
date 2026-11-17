@@ -1,10 +1,43 @@
 #include "scheduler.h"
 #include "tick.h"
+#include "../include/os/bench.h"
 
 #define NUM_PRIORITIES 4
 
 static os_task_queue_t g_priorities[NUM_PRIORITIES]; // array of ready queue heads for each priority level
 static os_task_queue_t g_timeout_queue; // blocked tasks ordered by soonest timeout
+
+static os_tcb_t *g_all_tasks_head = NULL; // see os_task_list_add()/os_task_list_head() below
+static uint32_t g_last_switch_cycle; // os_bench_clock_now() as of the last os_commit_switch() call
+
+void os_task_list_add(os_tcb_t *tcb) {
+    tcb->all_next = g_all_tasks_head;
+    g_all_tasks_head = tcb;
+}
+
+os_tcb_t *os_task_list_head(void) {
+    return g_all_tasks_head;
+}
+
+os_tcb_t *os_task_list_next(os_tcb_t *tcb) {
+    return tcb ? tcb->all_next : NULL;
+}
+
+const char *os_task_name(os_tcb_t *tcb) {
+    return tcb ? tcb->name : NULL;
+}
+
+uint32_t os_task_reset_run_cycles(os_tcb_t *tcb) {
+    uint32_t primask;
+    uint32_t cycles;
+
+    primask = os_port_irq_save();
+    cycles = tcb->run_cycles;
+    tcb->run_cycles = 0u;
+    os_port_irq_restore(primask);
+
+    return cycles;
+}
 
 // Generic task queue functions, used by ready queue and wait queue functions
 
@@ -316,6 +349,17 @@ void os_task_set_priority(os_tcb_t *tcb, os_task_priority_t new_priority) {
 
 void os_commit_switch(void) {
     os_tcb_t *prev = g_current;
+    uint32_t now = os_bench_clock_now();
+
+    // Charge the cycles since the last switch to whoever was running --
+    // this covers every task including idle, since idle goes through this
+    // same path like any other task. ISR time that happens to land on top
+    // of a task gets folded into that task's count; separating it out
+    // would mean instrumenting every ISR, not just this one choke point.
+    if (prev != NULL) {
+        prev->run_cycles += now - g_last_switch_cycle;
+    }
+    g_last_switch_cycle = now;
 
     if (g_next == NULL) {
         return;
