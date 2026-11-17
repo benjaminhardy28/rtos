@@ -136,8 +136,11 @@ static void imu_int_gpio_init(void)
     NVIC_ISER0 |= IMU_INT1_IRQ_BIT;
 }
 
+volatile uint32_t g_imu_int1_cycle;
+
 void EXTI1_IRQHandler(void)
 {
+    g_imu_int1_cycle = os_bench_clock_now(); // stamp first so the reading excludes as little of the wake path as possible
     EXTI->PR = (1u << IMU_INT1_PIN); // w1c: clears the pending bit
     os_sem_give(&g_imu_data_ready);
 }
@@ -145,7 +148,7 @@ void EXTI1_IRQHandler(void)
 int imu_init(spi_bus_t bus)
 {
     spi_config_t cfg = {
-        .baud_hz = 2000000u, // lands on /64 = 1.5625MHz actual (100MHz APB2, see spi.c's baud_prescaler) -- confirmed working at this speed + 1600Hz gyro ODR via polling before adding interrupt-driven wakeup, well under the BMI270's 10MHz SPI max
+        .baud_hz = 4000000u, // lands on /32 = 3.125MHz actual (100MHz APB2, see spi.c's baud_prescaler) -- well under the BMI270's 10MHz SPI max, keeps 3x bit-timing margin since the bus has no error detection; benchmarked imu_read at ~188us @ 1.5625MHz, expect ~120us here
         .cpol = 1,
         .cpha = 1, // SPI mode 3, per BMI270 datasheet
         .lsb_first = 0,
