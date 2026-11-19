@@ -67,6 +67,10 @@ else ifeq ($(BOARD),stm32f405)
 CPU                   := cortex-m4
 LD_SCRIPT             := linker/stm32f405.ld
 BSP_DIR               := bsp/stm32f405
+# This board has no SWD pads, but does have a physical "FC/Receiver BOOT"
+# button (see its own labeled pinout diagram) that forces the ROM DFU
+# bootloader via real hardware BOOT0 -- that's the recovery path, so no
+# software DFU-jump escape hatch is needed here.
 BSP_SRC               := $(BSP_DIR)/systick.c
 RENODE_RUN_SCRIPT     := scripts/renode/stm32f405_run.resc
 RENODE_DEBUG_SCRIPT   := scripts/renode/stm32f405_debug.resc
@@ -83,6 +87,27 @@ SYSTEM_SRC            := third_party/cmsis_device_f4/src/system_stm32f4xx.c
 # SPI/USART/GPIO through ST's LL drivers.
 LL_SRC                := $(LL_DIR)/src/stm32f4xx_ll_gpio.c $(LL_DIR)/src/stm32f4xx_ll_spi.c \
                           $(LL_DIR)/src/stm32f4xx_ll_rcc.c $(LL_DIR)/src/stm32f4xx_ll_usart.c
+# -------- TinyUSB (debug CDC port) --------
+# This board has no SWD pads -- usb_cdc.c/usb_descriptors.c (device/config/
+# string descriptors + OTG_FS bring-up) are our own glue around vendored
+# TinyUSB device-mode core + CDC class + the DWC2 (OTG_FS) low-level driver,
+# see third_party/tinyusb/LICENSE. tusb_config.h lives in $(BSP_DIR), already
+# on the include path via -I$(BSP_DIR) below.
+TINYUSB_DIR           := third_party/tinyusb/src
+# This arm-none-eabi-gcc install has no libc at all (no newlib) -- only
+# stdint.h/stdbool.h/stddef.h resolve, as GCC's own built-in freestanding
+# headers. tinyusb/compat/ supplies the missing string.h/stdio.h/
+# inttypes.h (the latter two are empty stubs: confirmed, with
+# CFG_TUSB_DEBUG left undefined, that nothing actually compiled in needs
+# their contents) plus real memcpy/memset/memmove/strlen bodies, the only
+# libc functions the vendored subset actually calls.
+CFLAGS                += -Ithird_party/tinyusb/compat -I$(TINYUSB_DIR)
+BSP_SRC               += $(BSP_DIR)/usb_cdc.c $(BSP_DIR)/usb_descriptors.c \
+                          third_party/tinyusb/compat/tusb_libc.c \
+                          $(TINYUSB_DIR)/tusb.c $(TINYUSB_DIR)/common/tusb_fifo.c \
+                          $(TINYUSB_DIR)/device/usbd.c $(TINYUSB_DIR)/device/usbd_control.c \
+                          $(TINYUSB_DIR)/class/cdc/cdc_device.c \
+                          $(TINYUSB_DIR)/portable/synopsys/dwc2/dcd_dwc2.c
 else
 $(error Unknown BOARD '$(BOARD)' -- expected stm32f103, stm32f103c8t6, stm32f411, or stm32f405)
 endif
@@ -171,7 +196,15 @@ BSP_SRC += $(SYSTEM_SRC)
 # the board-correct copy rather than hardcoding one.
 BSP_SRC += $(BSP_DIR)/uart.c $(BSP_DIR)/mspv2.c
 
-# -------- BMI270 IMU (SPI) --------
+# -------- IMU (SPI) --------
+# stm32f405 targets the BETAFPVF405 AIO FC, whose gyro is an ICM42688P/
+# ICM42605 -- a different chip family from the BMI270 the other boards use,
+# with no vendored sensor API (ST/InvenSense don't ship one the way Bosch
+# does for the BMI270), so $(BSP_DIR)/imu.c there is a self-contained
+# register-level driver and pulls in nothing extra.
+ifeq ($(BOARD),stm32f405)
+BSP_SRC += $(BSP_DIR)/spi.c $(BSP_DIR)/imu.c
+else
 # Bosch's official BMI270 Sensor API, vendored verbatim -- see
 # third_party/bmi270_sensor_api/LICENSE. It owns the chip protocol (reset,
 # DSP config upload, register map); $(BSP_DIR)/imu.c is just the SPI
@@ -180,6 +213,7 @@ BSP_SRC += $(BSP_DIR)/uart.c $(BSP_DIR)/mspv2.c
 BMI270_API_DIR := third_party/bmi270_sensor_api
 CFLAGS += -I$(BMI270_API_DIR)/inc
 BSP_SRC += $(BSP_DIR)/spi.c $(BSP_DIR)/imu.c $(BMI270_API_DIR)/src/bmi2.c $(BMI270_API_DIR)/src/bmi270.c
+endif
 
 # -------- Sources (edit to match your tree) --------
 SRCS := \

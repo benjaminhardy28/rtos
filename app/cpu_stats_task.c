@@ -2,12 +2,28 @@
 #include "../include/os/task.h"
 #include "../include/os/bench.h"
 #include "../include/os/tick.h"
-#include "../include/os/rtt.h"
-#include "../include/os/rtt_print.h"
+#include "../include/os/rtt.h" // for u32_to_str -- pure string conversion, no RTT I/O
+#include "usb_cdc.h"
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define CPU_STATS_INTERVAL_MS 1000u
+
+// RTT needs a debug probe over SWD to read, which this board doesn't have
+// (see bsp/stm32f405/usb_cdc.c) -- output goes over the USB CDC debug port
+// instead. Local helper rather than kernel/rtt_print.c's print_field_u32(),
+// which is hardwired to RTT.
+static void print_field_u32(const char *label, uint32_t value)
+{
+    char buf[10];
+    uint32_t len;
+
+    usb_cdc_write((const uint8_t *)label, (uint32_t)strlen(label));
+    len = u32_to_str(value, buf);
+    usb_cdc_write((const uint8_t *)buf, len);
+    usb_cdc_write((const uint8_t *)" ", 1u);
+}
 
 // Periodically reports each task's share of CPU time over the last
 // window, including idle -- see os_commit_switch() in kernel/scheduler.c
@@ -40,13 +56,13 @@ void cpu_stats_task(void *arg)
             uint32_t pct = window_pct_unit ? (cycles / window_pct_unit) : 0u;
             const char *name = os_task_name(tcb);
 
-            os_rtt_puts(name ? name : "?");
+            name = name ? name : "?";
+            usb_cdc_write((const uint8_t *)name, (uint32_t)strlen(name));
             print_field_u32(" cyc:", cycles);
             print_field_u32(" pct:", pct);
-            os_rtt_puts("\n");
+            usb_cdc_write((const uint8_t *)"\r\n", 2u);
 
             tcb = os_task_list_next(tcb);
         }
-        os_rtt_puts("\n");
     }
 }

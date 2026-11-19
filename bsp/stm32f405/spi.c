@@ -11,12 +11,19 @@
 // LL_SPI_NSS_SOFT frees the NSS pin, so spi_transfer() can toggle CS by hand
 // around each call and callers don't need to manage it themselves.
 #include "spi.h"
+#include "../../include/os/semaphore.h"
 #include "stm32f4xx.h"
 #include "stm32f4xx_ll_spi.h"
 #include "stm32f4xx_ll_gpio.h"
 #include "stm32f4xx_ll_bus.h"
 #include "stm32f4xx_ll_rcc.h"
 #include <stddef.h>
+#include <stdint.h>
+
+// Given to by DMA2_Stream2_IRQHandler when the RX stream's transfer
+// completes -- spi1_transfer_dma() blocks on this instead of busy-polling
+// SPI->SR the way spi_transfer() does.
+static os_sem_t g_spi1_dma_done;
 
 static SPI_TypeDef *spi_regs(spi_bus_t bus)
 {
@@ -87,6 +94,13 @@ void spi_init(spi_bus_t bus, const spi_config_t *cfg)
         LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_GPIOA);
         LL_APB2_GRP1_EnableClock(LL_APB2_GRP1_PERIPH_SPI1);
         gpio = GPIOA;
+
+        // DMA2 Stream2/3 back spi1_transfer_dma() -- set up here rather
+        // than lazily in that function since it's a one-shot per-bus init,
+        // same as the GPIO/SPI clock enables right above.
+        LL_AHB1_GRP1_EnableClock(LL_AHB1_GRP1_PERIPH_DMA2);
+        os_sem_init(&g_spi1_dma_done, 0);
+        NVIC_EnableIRQ(DMA2_Stream2_IRQn);
         spi_pin_init(gpio, LL_GPIO_PIN_4, LL_GPIO_MODE_OUTPUT);    // CS
         spi_pin_init(gpio, LL_GPIO_PIN_5, LL_GPIO_MODE_ALTERNATE); // SCK
         spi_pin_init(gpio, LL_GPIO_PIN_6, LL_GPIO_MODE_ALTERNATE); // MISO
@@ -139,6 +153,69 @@ void spi_transfer(spi_bus_t bus, const uint8_t *tx, uint8_t *rx, uint32_t len)
     }
     while (LL_SPI_IsActiveFlag_BSY(spi)) {}
     cs_set(bus, 1);
+}
+
+// DMA2 Stream2 (SPI1_RX) / Stream3 (SPI1_TX), both channel 3 -- confirmed
+// against RM0090's own DMA2 request mapping table (Table 43), not assumed
+// or carried over unverified from the F411 port (which hand-rolled these
+// same addresses before any real CMSIS header existed in this tree; here
+// the real vendored stm32f405xx.h already has DMA2_Stream2/DMA_SxCR_*/
+// DMA_LIFCR_CTCIF2, so no hand-rolled struct is needed this time).
+#define DMA_SxCR_CHSEL_3  (DMA_SxCR_CHSEL_0 | DMA_SxCR_CHSEL_1) // channel 3 = 0b011
+
+// Fires when DMA2 Stream2 (SPI1_RX) finishes writing the last received
+// byte to memory -- at that point the whole transfer is done (the RX side
+// can't complete a byte before its final bit has actually been shifted in
+// over MISO, unlike the TX side which can signal "complete" one byte-time
+// early). spi1_transfer_dma() still checks SPI->SR.BSY before releasing
+// CS, same as spi_transfer(), as cheap insurance.
+void DMA2_Stream2_IRQHandler(void)
+{
+    DMA2->LIFCR = DMA_LIFCR_CTCIF2;
+    os_sem_give(&g_spi1_dma_done);
+}
+
+void spi1_transfer_dma(const uint8_t *tx, uint8_t *rx, uint32_t len)
+{
+    SPI_TypeDef *spi = SPI1;
+    DMA_Stream_TypeDef *rx_stream = DMA2_Stream2;
+    DMA_Stream_TypeDef *tx_stream = DMA2_Stream3;
+
+    cs_set(SPI_BUS_1, 0);
+
+    // Streams must be disabled before their config registers can be
+    // rewritten; EN is hardware-cleared on completion, but disable+wait
+    // explicitly anyway rather than assume the previous call already left
+    // it clear.
+    rx_stream->CR &= ~DMA_SxCR_EN;
+    while (rx_stream->CR & DMA_SxCR_EN) {}
+    tx_stream->CR &= ~DMA_SxCR_EN;
+    while (tx_stream->CR & DMA_SxCR_EN) {}
+    DMA2->LIFCR = DMA_LIFCR_CTCIF2 | DMA_LIFCR_CTCIF3;
+
+    rx_stream->PAR  = (uint32_t)(uintptr_t)&spi->DR;
+    rx_stream->M0AR = (uint32_t)(uintptr_t)rx;
+    rx_stream->NDTR = len;
+    rx_stream->CR   = DMA_SxCR_CHSEL_3 | DMA_SxCR_MINC | DMA_SxCR_TCIE; // DIR left at 00: peripheral-to-memory
+
+    tx_stream->PAR  = (uint32_t)(uintptr_t)&spi->DR;
+    tx_stream->M0AR = (uint32_t)(uintptr_t)tx;
+    tx_stream->NDTR = len;
+    tx_stream->CR   = DMA_SxCR_CHSEL_3 | DMA_SxCR_MINC | DMA_SxCR_DIR_0; // DIR_0 alone: memory-to-peripheral
+
+    rx_stream->CR |= DMA_SxCR_EN;
+    tx_stream->CR |= DMA_SxCR_EN;
+
+    LL_SPI_EnableDMAReq_RX(spi);
+    LL_SPI_EnableDMAReq_TX(spi); // last: SPI->SR.TXE is already set (idle bus), so this kicks the first byte out immediately
+
+    os_sem_take(&g_spi1_dma_done);
+
+    LL_SPI_DisableDMAReq_RX(spi);
+    LL_SPI_DisableDMAReq_TX(spi);
+
+    while (LL_SPI_IsActiveFlag_BSY(spi)) {}
+    cs_set(SPI_BUS_1, 1);
 }
 
 void spi_write(spi_bus_t bus, const uint8_t *tx, uint32_t len)

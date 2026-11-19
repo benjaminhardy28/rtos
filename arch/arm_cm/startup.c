@@ -27,11 +27,26 @@ void PendSV_Handler(void)     __attribute__((weak, alias("Default_Handler")));
 void SysTick_Handler(void)    __attribute__((weak, alias("Default_Handler")));
 
 // Weak (unlike EXTI1_IRQHandler/USART1_IRQHandler below, which every board's
-// BSP implements): only bsp/stm32f411/spi.c defines a real
-// DMA2_Stream2_IRQHandler, backing spi1_transfer_dma(). Other boards never
-// enable this IRQ in NVIC, so falling back to Default_Handler here is
-// harmless -- it just keeps this shared startup.c linking for them.
+// BSP implements): bsp/stm32f411/spi.c and bsp/stm32f405/spi.c each define
+// a real DMA2_Stream2_IRQHandler, backing their own spi1_transfer_dma() --
+// same DMA2 Stream2 (SPI1_RX)/Stream3 (SPI1_TX)/Channel3 wiring on both,
+// confirmed against RM0090's DMA2 request mapping table. Other boards
+// never enable this IRQ in NVIC, so falling back to Default_Handler here
+// is harmless -- it just keeps this shared startup.c linking for them.
 void DMA2_Stream2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+
+// Weak for the same reason as DMA2_Stream2_IRQHandler above: only
+// bsp/stm32f405/imu.c defines a real EXTI4_IRQHandler, for the ICM42688P's
+// INT1 data-ready pulse on PC4/EXTI4. Other boards' IMUs use EXTI1 instead
+// (see EXTI1_IRQHandler below) and never enable EXTI4 in NVIC.
+void EXTI4_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+
+// Weak for the same reason: only bsp/stm32f411/imu.c defines a real
+// EXTI1_IRQHandler, for the BMI270's INT1 data-ready pulse on PA1/EXTI1.
+// stm32f103 doesn't use interrupt-driven IMU wakeup at all, and stm32f405's
+// gyro uses EXTI4 instead (see EXTI4_IRQHandler above) -- neither enables
+// EXTI1 in NVIC, so falling back to Default_Handler here is harmless.
+void EXTI1_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 
 // USART1_IRQHandler is a real (non-weak) handler defined in bsp/stm32f103/uart.c
 // -- the first peripheral interrupt in this RTOS. Everything else (SPI, I2C)
@@ -39,10 +54,10 @@ void DMA2_Stream2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")
 // 115200 baud bytes arrive every ~87us, far faster than the 1ms tick can poll.
 void USART1_IRQHandler(void);
 
-// EXTI1_IRQHandler is a real (non-weak) handler defined in bsp/stm32f411/imu.c
-// -- fires on the BMI270's INT1 data-ready pulse (PA1/EXTI1), letting
-// imu_task wake on actual new-sample events instead of polling on the OS tick.
-void EXTI1_IRQHandler(void);
+// Weak for the same reason as the others above: only bsp/stm32f405/usb_cdc.c
+// defines a real OTG_FS_IRQHandler, for the debug CDC port's USB interrupt.
+// Other boards never enable this IRQ.
+void OTG_FS_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 
 __attribute__((section(".isr_vector"))) // place vector table in special section for vector table, defined at address 0x0
 const isr_t isr_vector[] = {
@@ -59,10 +74,12 @@ const isr_t isr_vector[] = {
   0,
   PendSV_Handler,
   SysTick_Handler,
-  [16 ... 73] = Default_Handler, // IRQ0-57 -- unused, never enabled in NVIC (except EXTI1/USART1 below)
+  [16 ... 82] = Default_Handler, // IRQ0-66 -- unused, never enabled in NVIC (except EXTI1/EXTI4/USART1/DMA2_Stream2 below)
   [23] = EXTI1_IRQHandler,       // EXTI1_IRQn = 7 -> vector index 16+7
+  [26] = EXTI4_IRQHandler,       // EXTI4_IRQn = 10 -> vector index 16+10
   [53] = USART1_IRQHandler,      // USART1_IRQn = 37 -> vector index 16+37
   [74] = DMA2_Stream2_IRQHandler, // DMA2_Stream2_IRQn = 58 -> vector index 16+58
+  [83] = OTG_FS_IRQHandler,      // OTG_FS_IRQn = 67 -> vector index 16+67
 };
 
 static void os_copy_words(uint32_t *dst, const uint32_t *src, uint32_t *end)
