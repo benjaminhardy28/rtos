@@ -149,6 +149,11 @@ endif
 
 # -------- Flags --------
 CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I. -I$(BSP_DIR)
+# flight/ is the Simulink-generated flight controller (flightLive.c/.h,
+# complex_types.h) plus its hand-written C wrapper (flight_controller.c/.h,
+# flight_codec.c/.h, flight_fields.h) -- same bare-include-by-path pattern
+# as $(BSP_DIR) above, not board-specific.
+CFLAGS  += -Iflight/include -Iflight/generated
 # $(BSP_DIR) above is what lets kernel/task.h and app.c #include "systick.h"/
 # "imu.h"/etc. by bare name and have it resolve to the right board's BSP --
 # same pattern spi.c already uses for CMSIS/LL headers (see CMSIS_DEV_DIR/
@@ -227,11 +232,17 @@ SRCS := \
 	kernel/rtt_print.c \
 	$(APP_SRC) \
 	app/imu_task.c \
+	app/imu_state.c \
 	app/tof_flow_task.c \
+	app/range_flow_state.c \
 	app/cpu_stats_task.c \
 	app/usb_cdc_print.c \
+	flight/generated/flightLive.c \
+	flight/src/flight_codec.c \
+	flight/src/flight_controller.c \
 	benchmark/bench_clock.c \
 	kernel/tick.c \
+	kernel/clock_us.c \
 	kernel/task.c \
 	kernel/scheduler.c \
 	kernel/memory.c \
