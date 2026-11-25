@@ -5,6 +5,7 @@
 #include "cpu_stats_task.h"
 #include "tof_flow_task.h"
 #include "usb_cdc.h"
+#include "dshot.h"
 #include <stddef.h>
 
 // Keeps the USB CDC debug port alive -- imu_task/cpu_stats_task both print
@@ -22,10 +23,33 @@ static void usb_cdc_poll_task(void *arg)
     }
 }
 
+// dshot_init() must run after clock_init() (so the 84MHz APB1-timer-clock
+// math in dshot.c is actually correct), which happens inside os_start() --
+// i.e. after os_app_main() has already returned. Same reasoning as
+// usb_cdc_init()/imu_init() above: it has to run from inside a task body,
+// not directly from os_app_main().
+//
+// Stage M3 (see dshot.h): continuously resends the DISARM command (value
+// 0, the default every motor starts at) to all 4 motors. Nothing here
+// commands a nonzero throttle -- that's M4/M5, deliberately not wired up
+// yet. Propellers OFF regardless, since this is still unverified against
+// real hardware.
+static void dshot_task(void *arg)
+{
+    (void)arg;
+    dshot_init();
+
+    for (;;) {
+        dshot_send_all();
+        os_delay_ticks(os_ticks_from_ms(100));
+    }
+}
+
 void os_app_main(void)
 {
     os_task_create(OS_TASK_LOW, usb_cdc_poll_task, NULL, 256, "usb_cdc_poll");
     os_task_create(OS_TASK_HIGH, imu_task, NULL, 256, "imu"); // highest priority for PID
     os_task_create(OS_TASK_LOW, tof_flow_task, NULL, 256, "tof_flow"); // MicoAir MTF-02P on USART1 (T1/R1) -- see app/tof_flow_task.c
     os_task_create(OS_TASK_LOW, cpu_stats_task, NULL, 256, "cpu_stats"); // periodic %-CPU report, see app/cpu_stats_task.c
+    os_task_create(OS_TASK_LOW, dshot_task, NULL, 128, "dshot"); // Stage M1 motor timer bring-up, see bsp/stm32f405/dshot.c
 }

@@ -1,7 +1,8 @@
 #include "imu_task.h"
 #include "imu.h"
 #include "usb_cdc.h"
-#include "../include/os/rtt.h" // for i32_to_str -- pure string conversion, no RTT I/O
+#include "usb_cdc_print.h"
+#include "../include/os/rtt.h"
 #include "../include/os/tick.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -12,21 +13,6 @@
 volatile int g_imu_init_result;
 
 int g_in_task_0 = 0;
-
-// RTT needs a debug probe over SWD to read, which this board doesn't have
-// (see bsp/stm32f405/usb_cdc.c) -- output goes over the USB CDC debug port
-// instead. Local helper rather than kernel/rtt_print.c's print_field(),
-// which is hardwired to RTT.
-static void print_field(const char *label, int16_t value)
-{
-    char buf[8];
-    uint32_t len;
-
-    usb_cdc_write((const uint8_t *)label, (uint32_t)strlen(label));
-    len = i32_to_str(value, buf);
-    usb_cdc_write((const uint8_t *)buf, len);
-    usb_cdc_write((const uint8_t *)" ", 1u);
-}
 
 void imu_task(void *arg)
 {
@@ -53,18 +39,15 @@ void imu_task(void *arg)
         imu_read(&sample);
         g_in_task_0 = 2;
 
-        print_field("ax:", sample.ax);
-        print_field("ay:", sample.ay);
-        print_field("az:", sample.az);
-        print_field("gx:", sample.gx);
-        print_field("gy:", sample.gy);
-        print_field("gz:", sample.gz);
-        // usb_cdc_write((const uint8_t *)"\r\n", 2u); // was terminating the prints above -- with those off, this was flooding the port at 1kHz instead
+        usb_cdc_print_field("ax:", sample.ax);
+        usb_cdc_print_field("ay:", sample.ay);
+        usb_cdc_print_field("az:", sample.az);
+        usb_cdc_print_field("gx:", sample.gx);
+        usb_cdc_print_field("gy:", sample.gy);
+        usb_cdc_print_field("gz:", sample.gz);
 
-        // ICM42688P gyro+accel both run at 1kHz ODR (see
-        // bsp/stm32f405/imu.c). Blocks on its INT1 data-ready pulse (see
-        // imu_wait_for_sample()) instead of polling a fixed OS tick delay,
-        // so this wakes at the sensor's own rate rather than the 1kHz tick.
+        // ICM42688P gyro+accel  run at 1kHz ODR 
+        // Blocks on its INT1 data-ready pulse 
         imu_wait_for_sample();
     }
 }

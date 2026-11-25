@@ -204,6 +204,9 @@ BSP_SRC += $(BSP_DIR)/uart.c $(BSP_DIR)/mspv2.c
 # register-level driver and pulls in nothing extra.
 ifeq ($(BOARD),stm32f405)
 BSP_SRC += $(BSP_DIR)/spi.c $(BSP_DIR)/imu.c
+# DSHOT600 motor output (onboard 4-in-1 ESC) -- see dshot.c/dshot.h for the
+# pin/timer mapping and staged bring-up plan.
+BSP_SRC += $(BSP_DIR)/dshot.c
 else
 # Bosch's official BMI270 Sensor API, vendored verbatim -- see
 # third_party/bmi270_sensor_api/LICENSE. It owns the chip protocol (reset,
@@ -226,6 +229,7 @@ SRCS := \
 	app/imu_task.c \
 	app/tof_flow_task.c \
 	app/cpu_stats_task.c \
+	app/usb_cdc_print.c \
 	benchmark/bench_clock.c \
 	kernel/tick.c \
 	kernel/task.c \
