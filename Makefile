@@ -80,7 +80,13 @@ LL_DIR                := third_party/stm32f4xx_ll
 # default baked into the vendor headers -- LL_RCC_GetSystemClocksFreq() uses
 # it to compute PCLK1/PCLK2 for the SPI/USART baud math in bsp/stm32f405,
 # and it must match the M=8 divider in bsp/stm32f405/clock.c.
-CHIP_CFLAGS           := -DSTM32F405xx -DHSE_VALUE=8000000u -mfloat-abi=soft
+# -mfpu/-mfloat-abi=hard: this board's Cortex-M4F has a real single-precision
+# FPU -- unlike stm32f411 (still soft-float, Milestone 1, untouched here),
+# this is the one board where arch/arm_cm/startup.c enables CP10/CP11 in
+# CPACR and arch/arm_cm/port.c's PendSV handler saves/restores S16-S31.
+# OS_FPU_PRESENT gates both of those (and the matching stack-frame init in
+# kernel/task.c) so the other boards' context switch is untouched.
+CHIP_CFLAGS           := -DSTM32F405xx -DHSE_VALUE=8000000u -mfloat-abi=hard -mfpu=fpv4-sp-d16 -DOS_FPU_PRESENT
 SYSTEM_SRC            := third_party/cmsis_device_f4/src/system_stm32f4xx.c
 # Unlike the F411 BSP (hand-rolled raw-register SPI/UART, written before the
 # F4 LL tree was vendored), this BSP follows the F103 pattern and drives
@@ -149,11 +155,18 @@ endif
 
 # -------- Flags --------
 CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I. -I$(BSP_DIR)
-# flight/ is the Simulink-generated flight controller (flightLive.c/.h,
-# complex_types.h) plus its hand-written C wrapper (flight_controller.c/.h,
-# flight_codec.c/.h, flight_fields.h) -- same bare-include-by-path pattern
-# as $(BSP_DIR) above, not board-specific.
+# flight/ is the Simulink generated flight controller plus its hand
+# written C wrapper (flight_controller.c/.h, flight_codec.c/.h,
+# flight_fields.h). Same bare include by path pattern as $(BSP_DIR) above.
 CFLAGS  += -Iflight/include -Iflight/generated
+# third_party/newlib_libm: this toolchain has no real libm, so flight/'s
+# sin/cos/sqrt/etc calls are backed by vendored fdlibm/newlib source.
+# Comes before any other -I that might provide a real math.h.
+CFLAGS  += -Ithird_party/newlib_libm/include
+# _IEEE_LIBM makes the asin/atan2/sqrt/pow wrapper files call
+# __ieee754_x directly instead of needing nan()/finite()/errno.
+# __OBSOLETE_MATH enables the simple classic e_pow.c implementation.
+CFLAGS  += -D_IEEE_LIBM=1 -D__OBSOLETE_MATH=1
 # $(BSP_DIR) above is what lets kernel/task.h and app.c #include "systick.h"/
 # "imu.h"/etc. by bare name and have it resolve to the right board's BSP --
 # same pattern spi.c already uses for CMSIS/LL headers (see CMSIS_DEV_DIR/
@@ -240,6 +253,27 @@ SRCS := \
 	flight/generated/flightLive.c \
 	flight/src/flight_codec.c \
 	flight/src/flight_controller.c \
+	third_party/newlib_libm/src/s_fabs.c \
+	third_party/newlib_libm/src/s_floor.c \
+	third_party/newlib_libm/src/s_atan.c \
+	third_party/newlib_libm/src/e_atan2.c \
+	third_party/newlib_libm/src/e_sqrt.c \
+	third_party/newlib_libm/src/e_asin.c \
+	third_party/newlib_libm/src/s_sin.c \
+	third_party/newlib_libm/src/s_cos.c \
+	third_party/newlib_libm/src/k_sin.c \
+	third_party/newlib_libm/src/k_cos.c \
+	third_party/newlib_libm/src/e_rem_pio2.c \
+	third_party/newlib_libm/src/k_rem_pio2.c \
+	third_party/newlib_libm/src/e_pow.c \
+	third_party/newlib_libm/src/math_err.c \
+	third_party/newlib_libm/src/s_scalbn.c \
+	third_party/newlib_libm/src/s_copysign.c \
+	third_party/newlib_libm/src/w_asin.c \
+	third_party/newlib_libm/src/w_atan2.c \
+	third_party/newlib_libm/src/w_sqrt.c \
+	third_party/newlib_libm/src/w_pow.c \
+	third_party/newlib_libm/src/errno_shim.c \
 	benchmark/bench_clock.c \
 	kernel/tick.c \
 	kernel/clock_us.c \

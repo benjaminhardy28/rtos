@@ -13,9 +13,8 @@
 #define IMU_BUS SPI_BUS_1
 
 // Must match the FS_SEL config imu_init() actually writes (see
-// ICM_ACCEL_FS_SEL_8G / ICM_GYRO_FS_SEL_2000_DPS in bsp/stm32f405/imu.c) --
-// this conversion has no independent way to detect a mismatch if that
-// config ever changes without this being updated too.
+// ICM_ACCEL_FS_SEL_8G / ICM_GYRO_FS_SEL_2000_DPS in bsp/stm32f405/imu.c).
+// No automatic check exists if that config ever changes without this.
 #define IMU_INT16_FULL_SCALE 32768.0
 #define IMU_ACCEL_FS_G       8.0
 #define IMU_GYRO_FS_DPS      2000.0
@@ -64,12 +63,9 @@ void imu_task(void *arg)
         usb_cdc_print_field("gy:", sample.gy);
         usb_cdc_print_field("gz:", sample.gz);
 
-        // Axis mapping passed through unchanged -- chip X/Y/Z as wired on
+        // Axis mapping passed through unchanged, chip X/Y/Z as wired on
         // this board, not yet verified against the body frame
-        // flight_controller.h assumes (per its position_ned_m/
-        // yaw_pitch_roll_rad naming). Needs a bench check (rotate a known
-        // axis, confirm sign) before trusting orientation -- same kind of
-        // open item as tof_flow_task.c's flow scale factor.
+        // flight_controller.h assumes. Needs a bench check before trusting it.
         double specific_force_mps2[3] = {
             sample.ax * IMU_ACCEL_SCALE,
             sample.ay * IMU_ACCEL_SCALE,
@@ -81,10 +77,9 @@ void imu_task(void *arg)
             sample.gz * IMU_GYRO_SCALE,
         };
 
-        // No per-sample health/quality signal from this sensor (unlike
-        // MSPv2's quality byte) -- WHO_AM_I was only checked once, at
-        // imu_init(). valid is unconditionally true until/unless a real
-        // per-sample check (e.g. a self-test flag) exists.
+        // No per-sample health signal from this sensor, unlike MSPv2's
+        // quality byte. WHO_AM_I was only checked once at imu_init(); valid
+        // is unconditionally true until a real per-sample check exists.
         imu_state_publish(specific_force_mps2, angular_rate_radps, ++imu_seq, os_clock_us_now(), true);
 
         // ICM42688P gyro+accel  run at 1kHz ODR

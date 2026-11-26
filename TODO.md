@@ -42,41 +42,47 @@
   hand-copy of `imu.c`'s FS_SEL config with nothing enforcing they stay
   in sync if that config ever changes.
 
-## FPU support -- currently fully disabled, two separate gaps
+## FPU support
 
-`-mfloat-abi=soft` is set explicitly for both `-F405` and `-F411`
-(Makefile `CHIP_CFLAGS`), even though both boards have a real Cortex-M4F
-single-precision hardware FPU. Every float/double operation on these
-boards currently goes through software emulation (libgcc soft-float
-calls) -- the hardware FPU is never touched. This matters directly for
-the flight controller port: a lot of `flightLive.c`'s internal block
-state (`DW_flightLive_T` in `flight/generated/flightLive.h`) is declared
-`float`, not `double` -- e.g. `Merge[2]`, `Integrator_DSTATE[2]`,
-`Filter_DSTATE[2]`, `DiscreteTransferFcn_states[2]` -- all operations on
-those could be hardware-accelerated if the FPU were actually enabled.
+~~`-mfloat-abi=soft` is set explicitly for both `-F405` and `-F411`...~~
+**Done for stm32f405** -- `BOARD=stm32f405` now builds
+`-mfloat-abi=hard -mfpu=fpv4-sp-d16` (Makefile `CHIP_CFLAGS`), gated
+behind `-DOS_FPU_PRESENT` so stm32f411 (still soft-float, Milestone 1)
+and stm32f103 are untouched. Both real pieces of work are in:
 
-Turning it on is **not just a Makefile flag** -- confirmed by checking
-`arch/arm_cm/port.c` and `arch/arm_cm/startup.c`, neither has any
-FPU-related code at all right now. Two separate, real pieces of work:
+1. **FPU coprocessor enable.** `arch/arm_cm/startup.c`'s `Reset_Handler`
+   now calls `os_fpu_enable()` (sets CP10/CP11 full access in
+   `SCB->CPACR`, then `dsb`/`isb`) as the very first thing it does,
+   before `.data`/`.bss` init or `os_boot_main()`. `#ifdef
+   OS_FPU_PRESENT` only.
+2. **Context-switch save/restore.** `arch/arm_cm/port.c`'s
+   `PendSV_Handler` has an `#ifdef OS_FPU_PRESENT` variant using the
+   standard lazy-stacking approach (what FreeRTOS's GCC CM4F port does):
+   `S0`-`S15`/`FPSCR` are handled by hardware lazy stacking off the
+   exception frame automatically; the handler only manually saves/
+   restores the upper bank `S16`-`S31`, conditional on EXC_RETURN
+   bit[4] (FType) -- skipped entirely for tasks that haven't touched the
+   FPU since their last switch-in, so non-FP tasks pay no extra cost.
+   No per-task "uses FPU" flag needed: EXC_RETURN itself now travels
+   with each task's saved context on its own stack (via `stmdb/ldmia
+   {r4-r11, lr}`) instead of a single push/pop around the handler,
+   since it can legitimately differ per task. `kernel/task.c`'s
+   `os_task_create_internal` seeds a never-run task's initial context
+   with EXC_RETURN `0xFFFFFFFD` (default frame, no FPU state) so its
+   first restore doesn't try to pop FPU registers that were never
+   pushed.
 
-1. **Enable the FPU coprocessor at boot.** Cortex-M4F requires setting
-   CP10/CP11 full-access bits in `SCB->CPACR` before any FPU instruction
-   will execute -- without this, switching the Makefile to
-   `-mfloat-abi=hard -mfpu=fpv4-sp-d16` would make the compiler emit FPU
-   instructions that immediately fault (UsageFault) at runtime, since the
-   coprocessor isn't actually switched on. This belongs in
-   `arch/arm_cm/startup.c`, before any task (and especially before the
-   flight controller) runs.
-2. **Save/restore FPU registers across context switches.** The PendSV
-   handler in `port.c` currently only saves/restores the integer
-   registers (r4-r11) per task. If the FPU is enabled and more than one
-   task uses floating point, nothing currently preserves `S0`-`S31`/
-   `FPSCR` across a switch -- one task's in-progress floating-point state
-   can be silently clobbered by another task's FPU use between switches.
-   This is a correctness bug waiting to happen, not just a missing
-   optimization, the moment hard-float is turned on with multiple tasks
-   doing float math (which is exactly this project's situation: `imu_task`
-   already does float/double conversion math, and `flight_task` will do
-   much more). Needs either always-save-FPU-state-on-switch, or a
-   per-task "uses FPU" flag with lazy stacking (the standard approach,
-   e.g. what FreeRTOS does) -- a real design decision, not a one-line fix.
+Verified by standalone `arm-none-eabi-gcc -c` + `objdump -d` on
+`startup.c`/`port.c`/`task.c` with the real stm32f405 flags (CPACR
+write, conditional `vstmdb`/`vldmia`, and the `{r4-r11, lr}` reglists
+all disassemble as expected) and confirming stm32f103/stm32f411 compile
+byte-for-byte unchanged. Could not verify via a full `make build
+BOARD=stm32f405` link -- that's independently blocked by the missing
+libm item above (`flight/generated/flightLive.c` fails at `#include
+<math.h>` regardless of this change).
+
+Not yet done: no task has been bumped to `float` to actually exercise
+the hardware path end-to-end (profiling `flightLive_step()`, mentioned
+above, is still blocked on libm), and task stack sizes (128-256 words,
+`kernel/kalloc.h`) haven't been re-examined for the extra `S16`-`S31`
+save/restore headroom on stm32f405 specifically.

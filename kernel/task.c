@@ -98,6 +98,15 @@ int os_task_create_internal(os_tcb_t *tcb, os_task_priority_t priority, os_task_
 
   // 2. Manually-saved registers (Software-managed context)
   // These must be pushed/popped by the Assembly context switcher (PendSV)
+#ifdef OS_FPU_PRESENT
+  // EXC_RETURN placeholder for a task that has never run: bit[4] (FType)
+  // set means "default frame, no FPU state", matching the plain 8-word
+  // hardware frame built above -- so this task's first PendSV restore
+  // skips the S16-S31 reload (see the FPU-aware PendSV_Handler in
+  // arch/arm_cm/port.c). Lives at the top of the manually-saved block,
+  // same position the handler's "lr" slot ends up in after a real switch.
+  *(--sp) = 0xFFFFFFFDu; // EXC_RETURN: thread mode, PSP, default frame
+#endif
   *(--sp) = 0u; // R11: General purpose (often used as Frame Pointer)
   *(--sp) = 0u; // R10: 
   *(--sp) = 0u; // R9:  

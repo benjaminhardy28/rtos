@@ -96,9 +96,33 @@ static void os_zero_words(uint32_t *dst, uint32_t *end)
   }
 }
 
+#ifdef OS_FPU_PRESENT
+#define FPU_CPACR (*(volatile uint32_t *)0xE000ED88u) // Coprocessor Access Control Register
+#define FPU_CPACR_CP10_CP11_FULL (0xFu << 20) // CP10 (bits 21:20) + CP11 (bits 23:22) = full access
+
+// Cortex-M4F FPU instructions fault (UsageFault) until CP10/CP11 are granted
+// full access here -- must run before any FPU instruction executes anywhere,
+// including inside os_boot_main()/task code, so this is the first thing
+// Reset_Handler does. Only compiled in for stm32f405 (see Makefile
+// CHIP_CFLAGS); other boards never define OS_FPU_PRESENT and never touch
+// this register.
+// Relies on FPCCR.ASPEN/LSPEN (bits 31/30) resetting to 1/1 per the
+// ARMv7-M architecture, not set explicitly here. Needed for the lazy
+// S0-S15/FPSCR stacking arch/arm_cm/port.c's PendSV_Handler depends on.
+static void os_fpu_enable(void)
+{
+  FPU_CPACR |= FPU_CPACR_CP10_CP11_FULL;
+  __asm volatile("dsb \n isb \n"); // ensure the CPACR write lands before any FPU instruction after this point
+}
+#endif
+
 // Initialize memory
 void Reset_Handler(void)
 {   // execution pauses here when a debugger halts at reset (e.g. Renode's `-S`-style start)
+#ifdef OS_FPU_PRESENT
+  os_fpu_enable();
+#endif
+
   os_copy_words(&__data_start__, &__data_load__, &__data_end__);
 
   os_zero_words(&__bss_start__, &__bss_end__);

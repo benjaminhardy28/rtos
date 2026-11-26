@@ -10,16 +10,15 @@
 
 #define MTF02P_BAUD 115200u
 
-// PLACEHOLDER -- not from the MTF-02P datasheet, not bench-verified. quality
-// is [0,255] on both message types; these just need *some* threshold so
-// range_flow_state's valid flag means something while the real numbers get
-// characterized against actual sensor output.
+// PLACEHOLDER, not from the MTF-02P datasheet or bench verified. quality
+// is [0,255] on both message types; this just needs some threshold so
+// range_flow_state's valid flag means something until it's characterized.
 #define RANGE_QUALITY_MIN 50u
 #define FLOW_QUALITY_MIN  50u
 
-// PLACEHOLDER (== 1.0, i.e. "unconverted") -- raw motion_x/motion_y counts
-// need the sensor's real counts-per-radian (or per-degree) scale factor from
-// its datasheet before normalized_flow_radps means an actual angular rate.
+// PLACEHOLDER (== 1.0, meaning unconverted). Raw motion_x/motion_y counts
+// need the sensor's real counts per radian scale factor from its
+// datasheet before normalized_flow_radps means an actual angular rate.
 #define FLOW_COUNTS_TO_RADPS 1.0
 
 void tof_flow_task(void *arg)

@@ -25,7 +25,7 @@ uint64_t os_clock_us_now(void)
     primask = os_port_irq_save(); // guards g_last_raw/g_cycle_accum against concurrent callers
 
     raw = os_bench_clock_now();
-    delta = raw - g_last_raw; // unsigned subtraction -- correct across DWT_CYCCNT's ~25.6s wraparound
+    delta = raw - g_last_raw; // unsigned subtraction, correct across DWT_CYCCNT's ~25.6s wraparound
     g_cycle_accum += delta;
     g_last_raw = raw;
     result = g_cycle_accum / (OS_CPU_HZ / 1000000u);
