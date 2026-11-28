@@ -155,7 +155,10 @@ endif
 endif
 
 # -------- Flags --------
-CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I. -I$(BSP_DIR)
+# Overridable (make build OPT=-O1 ...): every timing number so far was
+# measured at the -O0 default, so keep comparisons honest by stating OPT.
+OPT     ?= -O0
+CFLAGS  += -mcpu=$(CPU) -mthumb $(OPT) -g -ffreestanding -nostdlib -I. -I$(BSP_DIR)
 # flight/ is the Simulink/MATLAB Coder generated flight controller
 # (multirate: flightNav.c/.h is the nav half, rate_kernel.c/.h the fast
 # PID half) plus its hand written C wrappers (flight_nav, flight_rate,
@@ -259,6 +262,8 @@ SRCS := \
 	$(APP_SRC) \
 	app/imu_task.c \
 	app/imu_state.c \
+	app/nav_result_state.c \
+	app/rate_demand_state.c \
 	app/tof_flow_task.c \
 	app/range_flow_state.c \
 	app/cpu_stats_task.c \
@@ -326,7 +331,7 @@ OBJS := $(SRCS:%.c=$(BUILD_DIR)/%.o)
 
 # ---------- Build ----------
 BOARD_MARKER := $(BUILD_DIR)/.board_marker
-BUILD_ID := $(BOARD)|$(APP_SRC)|$(HW)
+BUILD_ID := $(BOARD)|$(APP_SRC)|$(HW)|$(OPT)
 
 check-board:
 	mkdir -p $(BUILD_DIR)
@@ -401,6 +406,47 @@ symbols: build
 
 disasm: build
 	$(OBJDUMP) -d $(ELF)
+
+# ---------- Host-side flight library tests ----------
+# The multirate branch's own harness, run against THIS tree's vendored
+# copy (the whole point: upstream validated its copy, not ours, and ours
+# carries the F411 gyro retune in flight/src/flight_gyro.c).
+# test_scheduler.c / verify_fast.py / fast_reference.csv are byte-copies
+# from the quadcopter repo (no gyro-filter involvement, so they run
+# unmodified); test_rate_f411.c / test_hover_f411.c are bench-cadence
+# adaptations -- see their headers for exactly what changed and why.
+# replay.py is NOT runnable here: its fixtures live in the quadcopter
+# workspace's ../integration/results, which isn't vendored.
+HOSTCC ?= cc
+FLIGHT_HOST_CFLAGS := -std=c11 -O2 -ffp-contract=off -Iflight/include -Iflight/generated
+FLIGHT_HOST_SRCS := flight/src/flight_rate.c flight/src/flight_gyro.c \
+	flight/src/flight_nav.c flight/src/flight_codec.c \
+	flight/src/kernel_bridge.c flight/generated/flightNav.c \
+	flight/generated/rate_kernel.c
+
+# Two gyro variants: upstream tests (test_rate.c/test_hover.c, also
+# byte-copies) compile the default 8kHz filter -- the F405 configuration,
+# both PID profiles; the f411 variants compile the FLIGHT_GYRO_FS_3200
+# retune the F411 build actually flies.
+.PHONY: flight-host-tests
+flight-host-tests:
+	mkdir -p $(BUILD_DIR)/host
+	$(HOSTCC) $(FLIGHT_HOST_CFLAGS) $(FLIGHT_HOST_SRCS) flight/tests/test_scheduler.c -lm -o $(BUILD_DIR)/host/test_scheduler
+	$(HOSTCC) $(FLIGHT_HOST_CFLAGS) $(FLIGHT_HOST_SRCS) flight/tests/test_handoff.c -lm -o $(BUILD_DIR)/host/test_handoff
+	$(HOSTCC) $(FLIGHT_HOST_CFLAGS) $(FLIGHT_HOST_SRCS) app/nav_result_state.c app/rate_demand_state.c flight/tests/host_os_stub.c flight/tests/test_mailboxes.c -lm -o $(BUILD_DIR)/host/test_mailboxes
+	$(HOSTCC) $(FLIGHT_HOST_CFLAGS) $(FLIGHT_HOST_SRCS) flight/tests/test_rate.c -lm -o $(BUILD_DIR)/host/test_rate
+	$(HOSTCC) $(FLIGHT_HOST_CFLAGS) $(FLIGHT_HOST_SRCS) flight/tests/test_hover.c -lm -o $(BUILD_DIR)/host/test_hover
+	$(HOSTCC) $(FLIGHT_HOST_CFLAGS) -DFLIGHT_GYRO_FS_3200 $(FLIGHT_HOST_SRCS) flight/tests/test_rate_f411.c -lm -o $(BUILD_DIR)/host/test_rate_f411
+	$(HOSTCC) $(FLIGHT_HOST_CFLAGS) -DFLIGHT_GYRO_FS_3200 $(FLIGHT_HOST_SRCS) flight/tests/test_hover_f411.c -lm -o $(BUILD_DIR)/host/test_hover_f411
+	$(HOSTCC) $(FLIGHT_HOST_CFLAGS) -shared -fPIC flight/generated/rate_kernel.c flight/src/kernel_bridge.c -o $(BUILD_DIR)/host/replay.dylib
+	$(BUILD_DIR)/host/test_scheduler
+	$(BUILD_DIR)/host/test_handoff
+	$(BUILD_DIR)/host/test_mailboxes
+	$(BUILD_DIR)/host/test_rate
+	$(BUILD_DIR)/host/test_hover
+	$(BUILD_DIR)/host/test_rate_f411
+	$(BUILD_DIR)/host/test_hover_f411
+	python3 flight/tests/verify_fast.py $(BUILD_DIR)/host/replay.dylib
 
 # ---------- Cleanup ----------
 clean:
