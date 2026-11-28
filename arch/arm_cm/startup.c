@@ -64,6 +64,12 @@ void OTG_FS_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 // Other boards never enable TIM2's IRQ in NVIC.
 void TIM2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 
+// Weak, overridden only by app/bringup/kernel_test.c: a software-pended
+// test interrupt (NVIC ISPR, no EXTI peripheral config at all) used to
+// exercise ISR->task paths portably on every board. EXTI2_IRQn == 8 on
+// all supported STM32 parts, and no BSP claims it.
+void EXTI2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+
 __attribute__((section(".isr_vector"))) // place vector table in special section for vector table, defined at address 0x0
 const isr_t isr_vector[] = {
   (isr_t)&_estack,
@@ -81,6 +87,7 @@ const isr_t isr_vector[] = {
   SysTick_Handler,
   [16 ... 82] = Default_Handler, // IRQ0-66 -- unused, never enabled in NVIC (except EXTI1/EXTI4/USART1/DMA2_Stream2 below)
   [23] = EXTI1_IRQHandler,       // EXTI1_IRQn = 7 -> vector index 16+7
+  [24] = EXTI2_IRQHandler,       // EXTI2_IRQn = 8 -> vector index 16+8 (kernel_test's software-pended test IRQ)
   [26] = EXTI4_IRQHandler,       // EXTI4_IRQn = 10 -> vector index 16+10
   [44] = TIM2_IRQHandler,        // TIM2_IRQn = 28 -> vector index 16+28
   [53] = USART1_IRQHandler,      // USART1_IRQn = 37 -> vector index 16+37
