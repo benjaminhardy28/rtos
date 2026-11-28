@@ -155,9 +155,13 @@ endif
 
 # -------- Flags --------
 CFLAGS  += -mcpu=$(CPU) -mthumb -O0 -g -ffreestanding -nostdlib -I. -I$(BSP_DIR)
-# flight/ is the Simulink generated flight controller plus its hand
-# written C wrapper (flight_controller.c/.h, flight_codec.c/.h,
-# flight_fields.h). Same bare include by path pattern as $(BSP_DIR) above.
+# flight/ is the Simulink/MATLAB Coder generated flight controller
+# (multirate: flightNav.c/.h is the nav half, rate_kernel.c/.h the fast
+# PID half) plus its hand written C wrappers (flight_nav, flight_rate,
+# flight_gyro, flight_codec, kernel_bridge). Both halves are in SRCS;
+# only nav has a task calling it yet, so --gc-sections drops the rate/
+# gyro half from the ELF until the rate task exists. Same bare include
+# by path pattern as $(BSP_DIR) above.
 CFLAGS  += -Iflight/include -Iflight/generated
 # third_party/newlib_libm: this toolchain has no real libm, so flight/'s
 # sin/cos/sqrt/etc calls are backed by vendored fdlibm/newlib source.
@@ -250,9 +254,13 @@ SRCS := \
 	app/range_flow_state.c \
 	app/cpu_stats_task.c \
 	app/usb_cdc_print.c \
-	flight/generated/flightLive.c \
+	flight/generated/flightNav.c \
+	flight/generated/rate_kernel.c \
 	flight/src/flight_codec.c \
-	flight/src/flight_controller.c \
+	flight/src/flight_nav.c \
+	flight/src/flight_rate.c \
+	flight/src/flight_gyro.c \
+	flight/src/kernel_bridge.c \
 	third_party/newlib_libm/src/s_fabs.c \
 	third_party/newlib_libm/src/s_floor.c \
 	third_party/newlib_libm/src/s_atan.c \
@@ -273,6 +281,19 @@ SRCS := \
 	third_party/newlib_libm/src/w_atan2.c \
 	third_party/newlib_libm/src/w_sqrt.c \
 	third_party/newlib_libm/src/w_pow.c \
+	third_party/newlib_libm/src/sf_fabs.c \
+	third_party/newlib_libm/src/sf_floor.c \
+	third_party/newlib_libm/src/sf_sin.c \
+	third_party/newlib_libm/src/sf_cos.c \
+	third_party/newlib_libm/src/kf_sin.c \
+	third_party/newlib_libm/src/kf_cos.c \
+	third_party/newlib_libm/src/ef_rem_pio2.c \
+	third_party/newlib_libm/src/kf_rem_pio2.c \
+	third_party/newlib_libm/src/sf_scalbn.c \
+	third_party/newlib_libm/src/sf_copysign.c \
+	third_party/newlib_libm/src/sf_fmin.c \
+	third_party/newlib_libm/src/sf_fmax.c \
+	third_party/newlib_libm/src/sf_fpclassify.c \
 	third_party/newlib_libm/src/errno_shim.c \
 	benchmark/bench_clock.c \
 	kernel/tick.c \

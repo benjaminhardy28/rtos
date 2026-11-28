@@ -1,4 +1,4 @@
-#include "flight_controller.h"
+#include "flight_nav.h"
 #include "flight_codec.h"
 #include <float.h>
 #include <limits.h>
@@ -7,7 +7,7 @@
 _Static_assert(CHAR_BIT==8 && sizeof(float)==4 && sizeof(double)==8,"IEEE sizes required");
 _Static_assert(FLT_MANT_DIG==24 && DBL_MANT_DIG==53 && sizeof(uint32_t)==4,"Precision mismatch");
 enum { TIME=15, HEIGHT=16, NORTH=17, EAST=18, COMMAND_MODE=19 };
-static FlightError fault(FlightContext *c,FlightError e,uint64_t t){
+static FlightError fault(NavContext *c,FlightError e,uint64_t t){
     (void)t;
     c->faulted=true;
     return e;
@@ -21,13 +21,13 @@ FlightError flight_validate_config(const FlightConfig *config){
     if(!config->compiled_initial_conditions_verified)return FLIGHT_INITIALIZATION_GAP;
     return FLIGHT_OK;
 }
-FlightError flight_reset(FlightContext *c,const FlightConfig *config){
+FlightError flight_nav_reset(NavContext *c,const FlightConfig *config){
     if(!c||!config)return FLIGHT_BAD_ARGUMENT;
     FlightError e=flight_validate_config(config);
     if(e!=FLIGHT_OK){memset(c,0,sizeof(*c));return e;}
     FlightConfig copy=*config;
     memset(c,0,sizeof(*c));c->config=copy;c->model.dwork=&c->state;
-    flightLive_initialize(&c->model,c->input,c->output);
+    flightNav_initialize(&c->model,c->input,c->output);
     c->owner=c;c->initialized=true;return FLIGHT_OK;
 }
 FlightError flight_permute_motors(const double model[4],const uint8_t map[4],double channels[4]){
@@ -67,8 +67,8 @@ static bool fresh(const FlightSampleInfo *s,FlightSampleState *last,uint64_t epo
     }
     last->seen=true;last->sequence=s->sequence;last->capture_us=s->capture_us;return true;
 }
-FlightError flight_step(FlightContext *c,uint64_t scheduled,uint64_t delivered,
-                       const FlightSnapshot *s,const FlightCommand *cmd,FlightResult *out){
+FlightError flight_nav_step(NavContext *c,uint64_t scheduled,uint64_t delivered,
+                       const FlightSnapshot *s,const FlightCommand *cmd,NavResult *out){
     if(out)memset(out,0,sizeof(*out));
     if(!c||!s||!cmd||!out)return FLIGHT_BAD_ARGUMENT;
     if(!c->initialized||c->owner!=c||c->faulted)return FLIGHT_RESET_REQUIRED;
@@ -105,11 +105,13 @@ FlightError flight_step(FlightContext *c,uint64_t scheduled,uint64_t delivered,
     flight_pack_measurements(&m,c->input);
     c->input[TIME]=(double)c->next_tick*0.005;c->input[HEIGHT]=cmd->height_m;
     c->input[NORTH]=cmd->velocity_ne_mps[0];c->input[EAST]=cmd->velocity_ne_mps[1];c->input[COMMAND_MODE]=cmd->mode;
-    flightLive_step(&c->model,c->input,c->output);c->next_tick++;
+    flightNav_step(&c->model,c->input,c->output);c->next_tick++;
     for(int k=0;k<27;k++)if(!isfinite(c->output[k]))return fault(c,FLIGHT_INVALID_MEASUREMENT,scheduled);
     flight_unpack_output(c->output,&out->controller);
-    FlightError e=flight_normalize_motors(out->controller.signed_motor_demand,out->normalized_thrust);
-    if(e!=FLIGHT_OK)return fault(c,e,scheduled);
+    for(int i=0;i<4;i++){
+        out->reference[i]=(float)c->output[i];
+        out->controller.signed_motor_demand[i]=0; /* navigation has no motor outputs */
+    }
     out->demand_valid=!out->controller.abort_requested;
     return FLIGHT_OK;
 }

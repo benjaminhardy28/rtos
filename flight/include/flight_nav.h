@@ -1,10 +1,10 @@
-#ifndef FLIGHT_CONTROLLER_H
-#define FLIGHT_CONTROLLER_H
+#ifndef FLIGHT_NAV_H
+#define FLIGHT_NAV_H
 #include "flight_fields.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
-#include "flightLive.h" /* concrete storage follows generated layout; never packed */
+#include "flightNav.h" /* concrete storage follows generated layout; never packed */
 #include <stdint.h>
 typedef enum { FLIGHT_OK=0, FLIGHT_BAD_ARGUMENT, FLIGHT_INITIALIZATION_GAP,
     FLIGHT_RESET_REQUIRED, FLIGHT_BAD_TIME, FLIGHT_MISSED_DEADLINE,
@@ -32,28 +32,28 @@ enum { FLIGHT_RANGE_OLD=1, FLIGHT_FLOW_OLD=2, FLIGHT_RANGE_DUPLICATE=4,
        FLIGHT_FLOW_DUPLICATE=8, FLIGHT_RANGE_OUT_OF_ORDER=16, FLIGHT_FLOW_OUT_OF_ORDER=32 };
 typedef struct {
     FlightOutput controller;
-    double normalized_thrust[4]; /* model order only; NOT ESC throttle */
+    float reference[4]; /* Fz, yaw feedforward, desired pitch rate, desired roll rate */
     unsigned measurement_warnings;
     bool demand_valid; /* false on error or controller abort */
-} FlightResult;
+} NavResult;
 typedef struct { bool seen; uint32_t sequence; uint64_t capture_us; } FlightSampleState;
-typedef struct FlightContext {
-    RT_MODEL_flightLive_T model;
-    DW_flightLive_T state;
+typedef struct NavContext {
+    RT_MODEL_flightNav_T model;
+    DW_flightNav_T state;
     double input[20], output[27];
     FlightConfig config;
     FlightSampleState range,flow;
     uint64_t next_tick;
-    struct FlightContext *owner;
+    struct NavContext *owner;
     bool initialized, faulted;
-} FlightContext;
+} NavContext;
 /* Serialize reset against ALL generated execution. One task owns each context.
  * Zero-initialize storage before first use; never move/copy initialized storage. */
-FlightError flight_reset(FlightContext *c,const FlightConfig *config);
+FlightError flight_nav_reset(NavContext *c,const FlightConfig *config);
 void flight_default_config(FlightConfig *config);
 FlightError flight_validate_config(const FlightConfig *config);
-FlightError flight_step(FlightContext *c,uint64_t scheduled_us,uint64_t delivered_us,
-                       const FlightSnapshot *s,const FlightCommand *command,FlightResult *out);
+FlightError flight_nav_step(NavContext *c,uint64_t scheduled_us,uint64_t delivered_us,
+                       const FlightSnapshot *s,const FlightCommand *command,NavResult *out);
 /* Validates expected rotor signs before conversion; never blindly applies abs. */
 FlightError flight_normalize_motors(const double signed_demand[4],double normalized[4]);
 /* model_to_channel[k] is destination channel for model motor k, zero based. */

@@ -5,11 +5,11 @@
  *
  * File: complex_types.h
  *
- * Code generated for Simulink model 'flightLive'.
+ * Code generated for Simulink model 'flightNav'.
  *
- * Model version                  : 1.2
+ * Model version                  : 1.3
  * Simulink Coder version         : 26.2 (R2026b) 22-May-2026
- * C/C++ source code generated on : Sun Nov 15 21:22:37 2026
+ * C/C++ source code generated on : Wed Nov 25 19:05:41 2026
  *
  * Target selection: ert.tlc
  * Embedded hardware selection: Intel->x86-64 (Windows64)

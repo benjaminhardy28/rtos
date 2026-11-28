@@ -8,7 +8,11 @@
 #define OS_KERNEL_OBJECT_BLOCK_SIZE 64u
 #define OS_KERNEL_OBJECT_COUNT      32u
 
-#define OS_TASK_STACK_WORDS         256u
+// 1024 (not the old 256): flightLive_step() alone needs ~1888 bytes of
+// stack (472 words), confirmed via objdump, before it even calls into
+// the vendored math library. Applies uniformly to all 8 blocks since
+// this pool only supports one fixed block size.
+#define OS_TASK_STACK_WORDS         1024u
 #define OS_TASK_STACK_COUNT         8u
 
 typedef struct {
