@@ -256,6 +256,7 @@ endif
 SRCS := \
 	arch/arm_cm/startup.c \
 	arch/arm_cm/port.c \
+	arch/arm_cm/crash_dump.c \
 	kernel/main.c \
 	kernel/rtt.c \
 	kernel/rtt_print.c \
@@ -418,7 +419,8 @@ disasm: build
 # replay.py is NOT runnable here: its fixtures live in the quadcopter
 # workspace's ../integration/results, which isn't vendored.
 HOSTCC ?= cc
-FLIGHT_HOST_CFLAGS := -std=c11 -O2 -ffp-contract=off -Iflight/include -Iflight/generated
+FLIGHT_HOST_CFLAGS_BASE := -std=c11 -ffp-contract=off -Iflight/include -Iflight/generated
+FLIGHT_HOST_CFLAGS := $(FLIGHT_HOST_CFLAGS_BASE) -O2
 FLIGHT_HOST_SRCS := flight/src/flight_rate.c flight/src/flight_gyro.c \
 	flight/src/flight_nav.c flight/src/flight_codec.c \
 	flight/src/kernel_bridge.c flight/generated/flightNav.c \
@@ -447,6 +449,47 @@ flight-host-tests:
 	$(BUILD_DIR)/host/test_rate_f411
 	$(BUILD_DIR)/host/test_hover_f411
 	python3 flight/tests/verify_fast.py $(BUILD_DIR)/host/replay.dylib
+
+# ---------- Hardened host tests: UBSan x {-O0, -O2} ----------
+# The same flight sources and suites as flight-host-tests, compiled with
+# UBSan and run at BOTH optimization extremes. This is the cheap detector
+# for the main -O2 risk on the target: latent undefined behavior that
+# only changes codegen when the optimizer gets aggressive. A UB hit
+# aborts the run here, on the host, in seconds -- instead of surfacing as
+# a silent flight-code miscompile on the board. The MATLAB parity check
+# (verify_fast.py) also runs against an -O0 and an -O2 replay dylib to
+# pin numerics as optimization-insensitive.
+#
+# ASan is deliberately NOT included: on this machine (Darwin 27 + current
+# CLT) any -fsanitize=address binary -- even int main(){return 0;} --
+# hangs forever in dyld's initializer scan before main. Verified Nov 2026;
+# retry after the next Xcode CLT update. UBSan (incl. array bounds) is
+# the half that targets the optimizer-risk class anyway.
+FLIGHT_SAN_FLAGS := -fsanitize=undefined,float-divide-by-zero,local-bounds -fno-sanitize-recover=all -fno-omit-frame-pointer -g
+FLIGHT_SAN_SUITES := test_scheduler test_handoff test_rate test_hover
+FLIGHT_SAN_SUITES_F411 := test_rate_f411 test_hover_f411
+
+.PHONY: flight-host-tests-hardened
+flight-host-tests-hardened:
+	mkdir -p $(BUILD_DIR)/host
+	set -e; for opt in -O0 -O2; do \
+		echo "=== sanitized $$opt ==="; \
+		for t in $(FLIGHT_SAN_SUITES); do \
+			$(HOSTCC) $(FLIGHT_HOST_CFLAGS_BASE) $$opt $(FLIGHT_SAN_FLAGS) $(FLIGHT_HOST_SRCS) flight/tests/$$t.c -lm -o $(BUILD_DIR)/host/$$t.san; \
+			$(BUILD_DIR)/host/$$t.san; \
+		done; \
+		for t in $(FLIGHT_SAN_SUITES_F411); do \
+			$(HOSTCC) $(FLIGHT_HOST_CFLAGS_BASE) $$opt -DFLIGHT_GYRO_FS_3200 $(FLIGHT_SAN_FLAGS) $(FLIGHT_HOST_SRCS) flight/tests/$$t.c -lm -o $(BUILD_DIR)/host/$$t.san; \
+			$(BUILD_DIR)/host/$$t.san; \
+		done; \
+		$(HOSTCC) $(FLIGHT_HOST_CFLAGS_BASE) $$opt $(FLIGHT_SAN_FLAGS) $(FLIGHT_HOST_SRCS) app/nav_result_state.c app/rate_demand_state.c flight/tests/host_os_stub.c flight/tests/test_mailboxes.c -lm -o $(BUILD_DIR)/host/test_mailboxes.san; \
+		$(BUILD_DIR)/host/test_mailboxes.san; \
+	done
+	set -e; for opt in -O0 -O2; do \
+		$(HOSTCC) $(FLIGHT_HOST_CFLAGS_BASE) $$opt -shared -fPIC flight/generated/rate_kernel.c flight/src/kernel_bridge.c -o $(BUILD_DIR)/host/replay$$opt.dylib; \
+		python3 flight/tests/verify_fast.py $(BUILD_DIR)/host/replay$$opt.dylib; \
+	done
+	@echo "hardened host tests: all suites clean under UBSan at -O0 and -O2"
 
 # ---------- Cleanup ----------
 clean:

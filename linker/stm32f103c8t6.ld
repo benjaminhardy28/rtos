@@ -72,4 +72,14 @@ SECTIONS
     . = ALIGN(128);
     __bss_end__ = .;
   } > RAM
+
+  /* Crash post-mortem block: deliberately NOT zeroed at boot (outside the
+     __bss_start__/__bss_end__ window startup.c clears), so a HardFault
+     record written by arch/arm_cm/crash_dump.c survives the reset and can
+     be read out over the debug link afterwards. */
+  .noinit (NOLOAD) :
+  {
+    . = ALIGN(8);
+    *(.noinit*)
+  } > RAM
 }
