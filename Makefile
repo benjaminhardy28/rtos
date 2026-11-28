@@ -57,11 +57,15 @@ RENODE_RUN_SCRIPT     := scripts/renode/stm32f411_run.resc
 RENODE_DEBUG_SCRIPT   := scripts/renode/stm32f411_debug.resc
 CMSIS_DEV_DIR         := third_party/cmsis_device_f4/include
 LL_DIR                := third_party/stm32f4xx_ll
-CHIP_CFLAGS           := -DSTM32F411xE -mfloat-abi=soft
+# Hardware FPU enabled, same recipe as stm32f405 below: this Cortex-M4F has
+# the same fpv4-sp-d16 single-precision FPU, and OS_FPU_PRESENT turns on the
+# CPACR enable in startup.c, the S16-S31 save/restore in port.c's PendSV,
+# and the matching stack-frame init in kernel/task.c.
+CHIP_CFLAGS           := -DSTM32F411xE -mfloat-abi=hard -mfpu=fpv4-sp-d16 -DOS_FPU_PRESENT
 SYSTEM_SRC            := third_party/cmsis_device_f4/src/system_stm32f4xx.c
-# Milestone 1 (soft-float): spi.c/uart.c/clock.c are hand-rolled raw-register
-# code, not LL -- the LL driver tree is vendored for future use but nothing
-# calls into it yet, so nothing from $(LL_DIR)/src goes into the build.
+# spi.c/uart.c/clock.c are hand-rolled raw-register code, not LL -- the LL
+# driver tree is vendored for future use but nothing calls into it yet, so
+# nothing from $(LL_DIR)/src goes into the build.
 LL_SRC                :=
 else ifeq ($(BOARD),stm32f405)
 CPU                   := cortex-m4
@@ -81,11 +85,10 @@ LL_DIR                := third_party/stm32f4xx_ll
 # it to compute PCLK1/PCLK2 for the SPI/USART baud math in bsp/stm32f405,
 # and it must match the M=8 divider in bsp/stm32f405/clock.c.
 # -mfpu/-mfloat-abi=hard: this board's Cortex-M4F has a real single-precision
-# FPU -- unlike stm32f411 (still soft-float, Milestone 1, untouched here),
-# this is the one board where arch/arm_cm/startup.c enables CP10/CP11 in
-# CPACR and arch/arm_cm/port.c's PendSV handler saves/restores S16-S31.
-# OS_FPU_PRESENT gates both of those (and the matching stack-frame init in
-# kernel/task.c) so the other boards' context switch is untouched.
+# FPU -- arch/arm_cm/startup.c enables CP10/CP11 in CPACR and
+# arch/arm_cm/port.c's PendSV handler saves/restores S16-S31. OS_FPU_PRESENT
+# gates both of those (and the matching stack-frame init in kernel/task.c);
+# stm32f411 above enables the same thing, the F103 boards stay FPU-less.
 CHIP_CFLAGS           := -DSTM32F405xx -DHSE_VALUE=8000000u -mfloat-abi=hard -mfpu=fpv4-sp-d16 -DOS_FPU_PRESENT
 SYSTEM_SRC            := third_party/cmsis_device_f4/src/system_stm32f4xx.c
 # Unlike the F411 BSP (hand-rolled raw-register SPI/UART, written before the
@@ -100,16 +103,8 @@ LL_SRC                := $(LL_DIR)/src/stm32f4xx_ll_gpio.c $(LL_DIR)/src/stm32f4
 # see third_party/tinyusb/LICENSE. tusb_config.h lives in $(BSP_DIR), already
 # on the include path via -I$(BSP_DIR) below.
 TINYUSB_DIR           := third_party/tinyusb/src
-# This arm-none-eabi-gcc install has no libc at all (no newlib) -- only
-# stdint.h/stdbool.h/stddef.h resolve, as GCC's own built-in freestanding
-# headers. tinyusb/compat/ supplies the missing string.h/stdio.h/
-# inttypes.h (the latter two are empty stubs: confirmed, with
-# CFG_TUSB_DEBUG left undefined, that nothing actually compiled in needs
-# their contents) plus real memcpy/memset/memmove/strlen bodies, the only
-# libc functions the vendored subset actually calls.
-CFLAGS                += -Ithird_party/tinyusb/compat -I$(TINYUSB_DIR)
+CFLAGS                += -I$(TINYUSB_DIR)
 BSP_SRC               += $(BSP_DIR)/usb_cdc.c $(BSP_DIR)/usb_descriptors.c \
-                          third_party/tinyusb/compat/tusb_libc.c \
                           $(TINYUSB_DIR)/tusb.c $(TINYUSB_DIR)/common/tusb_fifo.c \
                           $(TINYUSB_DIR)/device/usbd.c $(TINYUSB_DIR)/device/usbd_control.c \
                           $(TINYUSB_DIR)/class/cdc/cdc_device.c \
@@ -171,6 +166,14 @@ CFLAGS  += -Ithird_party/newlib_libm/include
 # __ieee754_x directly instead of needing nan()/finite()/errno.
 # __OBSOLETE_MATH enables the simple classic e_pow.c implementation.
 CFLAGS  += -D_IEEE_LIBM=1 -D__OBSOLETE_MATH=1
+# This arm-none-eabi-gcc install has no libc at all (no newlib) -- only
+# stdint.h/stdbool.h/stddef.h resolve, as GCC's own built-in freestanding
+# headers. tinyusb/compat/ supplies the missing string.h/stdio.h/stdlib.h/
+# inttypes.h (mostly empty stubs) plus real memcpy/memset/memmove/strlen
+# bodies (tusb_libc.c, in SRCS below). Originally vendored for the F405's
+# TinyUSB build, but the shared app/flight code (<string.h>, memset/strlen)
+# needs it on every board, so it lives here rather than per-board.
+CFLAGS  += -Ithird_party/tinyusb/compat
 # $(BSP_DIR) above is what lets kernel/task.h and app.c #include "systick.h"/
 # "imu.h"/etc. by bare name and have it resolve to the right board's BSP --
 # same pattern spi.c already uses for CMSIS/LL headers (see CMSIS_DEV_DIR/
@@ -253,7 +256,8 @@ SRCS := \
 	app/tof_flow_task.c \
 	app/range_flow_state.c \
 	app/cpu_stats_task.c \
-	app/usb_cdc_print.c \
+	app/debug_print.c \
+	third_party/tinyusb/compat/tusb_libc.c \
 	flight/generated/flightNav.c \
 	flight/generated/rate_kernel.c \
 	flight/src/flight_codec.c \

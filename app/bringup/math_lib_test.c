@@ -1,11 +1,14 @@
 // On hardware test for the vendored math library and the FPU aware
 // context switch. No motors need to be connected for this test.
 // Build with: make build BOARD=stm32f405 APP_SRC=app/bringup/math_lib_test.c
+// (or BOARD=stm32f411 -- output goes to RTT there, see app/debug_print.h)
 #include "../../include/os/task.h"
 #include "../../include/os/tick.h"
 #include "../../include/os/rtt.h"
-#include "../usb_cdc_print.h"
+#include "../debug_print.h"
+#ifdef STM32F405xx
 #include "usb_cdc.h"
+#endif
 #include <math.h>
 #include <string.h>
 #include <stdint.h>
@@ -19,8 +22,8 @@ static volatile double g_neg_one = -1.0;
 static uint32_t g_pass, g_fail;
 
 // Tiny diagnostic printer, not a general printf, just enough to show a
-// double's value to 6 decimal digits over the existing USB CDC debug
-// channel (see usb_cdc_print.h for the int only helpers this extends).
+// double's value to 6 decimal digits over the board's debug channel
+// (see debug_print.h for the int only helpers this extends).
 static void print_double(const char *label, double v)
 {
     char buf[16];
@@ -30,10 +33,10 @@ static void print_double(const char *label, double v)
     uint32_t fp;
     double av;
 
-    usb_cdc_write((const uint8_t *)label, (uint32_t)strlen(label));
+    dbg_puts(label);
 
     if (v < 0.0) {
-        usb_cdc_write((const uint8_t *)"-", 1u);
+        dbg_write((const uint8_t *)"-", 1u);
         av = -v;
     } else {
         av = v;
@@ -47,16 +50,16 @@ static void print_double(const char *label, double v)
     }
 
     len = i32_to_str(ip, buf);
-    usb_cdc_write((const uint8_t *)buf, len);
-    usb_cdc_write((const uint8_t *)".", 1u);
+    dbg_write((const uint8_t *)buf, len);
+    dbg_write((const uint8_t *)".", 1u);
 
     flen = u32_to_str(fp, fbuf);
     pad = 6u - flen;
     while (pad-- > 0u) {
-        usb_cdc_write((const uint8_t *)"0", 1u);
+        dbg_write((const uint8_t *)"0", 1u);
     }
-    usb_cdc_write((const uint8_t *)fbuf, flen);
-    usb_cdc_write((const uint8_t *)" ", 1u);
+    dbg_write((const uint8_t *)fbuf, flen);
+    dbg_write((const uint8_t *)" ", 1u);
 }
 
 static void check_near(const char *name, double actual, double expected, double tol)
@@ -72,11 +75,11 @@ static void check_near(const char *name, double actual, double expected, double 
     }
 
     g_fail++;
-    usb_cdc_write((const uint8_t *)"FAIL ", 5u);
-    usb_cdc_write((const uint8_t *)name, (uint32_t)strlen(name));
+    dbg_puts("FAIL ");
+    dbg_puts(name);
     print_double(" actual=", actual);
     print_double(" expected=", expected);
-    usb_cdc_write((const uint8_t *)"\r\n", 2u);
+    dbg_puts("\r\n");
 }
 
 static void check_true(const char *name, bool cond)
@@ -87,9 +90,9 @@ static void check_true(const char *name, bool cond)
     }
 
     g_fail++;
-    usb_cdc_write((const uint8_t *)"FAIL ", 5u);
-    usb_cdc_write((const uint8_t *)name, (uint32_t)strlen(name));
-    usb_cdc_write((const uint8_t *)"\r\n", 2u);
+    dbg_puts("FAIL ");
+    dbg_puts(name);
+    dbg_puts("\r\n");
 }
 
 // Section 1: known-value spot checks, one per function we vendored
@@ -144,6 +147,52 @@ static void run_known_value_tests(void)
     check_true("isfinite(1.0)", isfinite(1.0));
     check_true("!isfinite(1/0)", !isfinite(1.0 / g_zero));
     check_true("isinf(1/0)", isinf(1.0 / g_zero));
+}
+
+// Section 1b: float variants, vendored for the multirate rate/gyro half
+// (rate_kernel.c clamps with fminf/fmaxf every call, flight_gyro_reset
+// designs its Butterworth sections with sinf/cosf, the wrappers range
+// check with fabsf). One known-value check per function plus the NaN
+// operand rules fminf/fmaxf promise (C11: a NaN argument is treated as
+// missing data, the other operand wins).
+static volatile float g_zero_f = 0.0f; // runtime NaN source, same trick as g_zero
+
+static void run_float_tests(void)
+{
+    float nanf_v = g_zero_f / g_zero_f;
+
+    check_near("fminf(2.5,1.5)", fminf(2.5f, 1.5f), 1.5, 1e-6);
+    check_near("fminf(-1,1)", fminf(-1.0f, 1.0f), -1.0, 1e-6);
+    check_near("fmaxf(2.5,1.5)", fmaxf(2.5f, 1.5f), 2.5, 1e-6);
+    check_near("fmaxf(-1,1)", fmaxf(-1.0f, 1.0f), 1.0, 1e-6);
+    check_near("fminf(NaN,3)", fminf(nanf_v, 3.0f), 3.0, 1e-6);
+    check_near("fminf(3,NaN)", fminf(3.0f, nanf_v), 3.0, 1e-6);
+    check_near("fmaxf(NaN,3)", fmaxf(nanf_v, 3.0f), 3.0, 1e-6);
+    check_near("fmaxf(3,NaN)", fmaxf(3.0f, nanf_v), 3.0, 1e-6);
+
+    // rate_kernel saturation pattern: fminf(fmaxf(x,lo),hi)
+    check_near("clampf mid", fminf(fmaxf(0.01f, -0.02f), 0.02f), 0.01, 1e-7);
+    check_near("clampf low", fminf(fmaxf(-0.5f, -0.02f), 0.02f), -0.02, 1e-7);
+    check_near("clampf high", fminf(fmaxf(0.5f, -0.02f), 0.02f), 0.02, 1e-7);
+
+    check_near("sinf(0)", sinf(0.0f), 0.0, 1e-7);
+    check_near("sinf(PI/2)", sinf((float)(PI / 2.0)), 1.0, 1e-6);
+    check_near("sinf(PI/6)", sinf((float)(PI / 6.0)), 0.5, 1e-6);
+    check_near("cosf(0)", cosf(0.0f), 1.0, 1e-7);
+    check_near("cosf(PI)", cosf((float)PI), -1.0, 1e-6);
+    check_near("cosf(PI/3)", cosf((float)(PI / 3.0)), 0.5, 1e-6);
+
+    check_near("fabsf(-5.5)", fabsf(-5.5f), 5.5, 1e-6);
+    check_near("floorf(-3.7)", floorf(-3.7f), -4.0, 1e-6);
+    check_near("scalbnf(1,10)", scalbnf(1.0f, 10), 1024.0, 1e-6);
+    check_near("copysignf(3,-1)", copysignf(3.0f, -1.0f), -3.0, 1e-6);
+
+    // sinf^2+cosf^2 sweep across +-8 rad: exercises the float argument
+    // reduction path (ef_rem_pio2/kf_rem_pio2), not just small angles.
+    for (int i = 0; i < 200; i++) {
+        float x = -8.0f + (float)i * 0.08f;
+        check_near("sinf^2+cosf^2==1", sinf(x) * sinf(x) + cosf(x) * cosf(x), 1.0, 1e-5);
+    }
 }
 
 // Section 2: identity sweeps, dense coverage without needing a
@@ -282,6 +331,7 @@ static void fpu_stress_task_b(void *arg)
     }
 }
 
+#ifdef STM32F405xx
 static void usb_cdc_poll_task(void *arg)
 {
     (void)arg;
@@ -292,33 +342,37 @@ static void usb_cdc_poll_task(void *arg)
         os_delay_ticks(1);
     }
 }
+#endif
 
 static void math_test_task(void *arg)
 {
     (void)arg;
 
-    os_delay_ticks(os_ticks_from_ms(500)); // let the USB CDC port enumerate before printing
+    os_delay_ticks(os_ticks_from_ms(500)); // let the USB CDC port enumerate before printing (RTT boards: just a harmless startup delay)
 
-    usb_cdc_write((const uint8_t *)"\r\n=== math_lib_test: known-value checks ===\r\n", 45u);
+    dbg_puts("\r\n=== math_lib_test: known-value checks ===\r\n");
     run_known_value_tests();
 
-    usb_cdc_write((const uint8_t *)"=== math_lib_test: identity sweeps ===\r\n", 40u);
+    dbg_puts("=== math_lib_test: float (rate-loop) checks ===\r\n");
+    run_float_tests();
+
+    dbg_puts("=== math_lib_test: identity sweeps ===\r\n");
     run_sweep_tests();
 
-    usb_cdc_write((const uint8_t *)"=== one-shot totals ===\r\n", 25u);
-    usb_cdc_print_field_u32("pass:", g_pass);
-    usb_cdc_print_field_u32("fail:", g_fail);
-    usb_cdc_write((const uint8_t *)"\r\n", 2u);
+    dbg_puts("=== one-shot totals ===\r\n");
+    dbg_print_field_u32("pass:", g_pass);
+    dbg_print_field_u32("fail:", g_fail);
+    dbg_puts("\r\n");
 
-    usb_cdc_write((const uint8_t *)"=== FPU context-switch stress test running continuously, watch fail counts stay at 0 ===\r\n", 90u);
+    dbg_puts("=== FPU context-switch stress test running continuously, watch fail counts stay at 0 ===\r\n");
 
     for (;;) {
         os_delay_ticks(os_ticks_from_ms(2000));
-        usb_cdc_print_field_u32("stressA_iters:", g_stress_a_iters);
-        usb_cdc_print_field_u32("stressA_fail:", g_stress_a_fail);
-        usb_cdc_print_field_u32("stressB_iters:", g_stress_b_iters);
-        usb_cdc_print_field_u32("stressB_fail:", g_stress_b_fail);
-        usb_cdc_write((const uint8_t *)"\r\n", 2u);
+        dbg_print_field_u32("stressA_iters:", g_stress_a_iters);
+        dbg_print_field_u32("stressA_fail:", g_stress_a_fail);
+        dbg_print_field_u32("stressB_iters:", g_stress_b_iters);
+        dbg_print_field_u32("stressB_fail:", g_stress_b_fail);
+        dbg_puts("\r\n");
     }
 }
 
@@ -327,7 +381,9 @@ void os_app_main(void)
     // All four at the same priority since os_yield() only rotates within
     // one priority level and the two stress tasks never block on their own.
     // Putting them higher would starve usb_cdc_poll_task/math_test_task.
+#ifdef STM32F405xx
     os_task_create(OS_TASK_MEDIUM, usb_cdc_poll_task, NULL, 256, "usb_cdc_poll");
+#endif
     os_task_create(OS_TASK_MEDIUM, math_test_task, NULL, 512, "math_test");
     os_task_create(OS_TASK_MEDIUM, fpu_stress_task_a, NULL, 256, "fpu_stress_a");
     os_task_create(OS_TASK_MEDIUM, fpu_stress_task_b, NULL, 256, "fpu_stress_b");

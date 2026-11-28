@@ -1,7 +1,6 @@
 #include "imu_task.h"
 #include "imu.h"
-#include "usb_cdc.h"
-#include "usb_cdc_print.h"
+#include "debug_print.h"
 #include "imu_state.h"
 #include "../include/os/rtt.h"
 #include "../include/os/tick.h"
@@ -37,13 +36,8 @@ void imu_task(void *arg)
 
     g_imu_init_result = imu_init(IMU_BUS);
     if (g_imu_init_result != 0) {
-        char buf[8];
-        uint32_t len;
-
-        usb_cdc_write((const uint8_t *)"imu_init failed, result=", 25u);
-        len = i32_to_str(g_imu_init_result, buf);
-        usb_cdc_write((const uint8_t *)buf, len);
-        usb_cdc_write((const uint8_t *)"\r\n", 2u);
+        dbg_print_field_i32("imu_init failed, result:", g_imu_init_result);
+        dbg_puts("\r\n");
         for (;;) {
             os_delay_ticks(os_ticks_from_ms(1000));
         }
@@ -56,12 +50,21 @@ void imu_task(void *arg)
         imu_read(&sample);
         g_in_task_0 = 2;
 
-        usb_cdc_print_field("ax:", sample.ax);
-        usb_cdc_print_field("ay:", sample.ay);
-        usb_cdc_print_field("az:", sample.az);
-        usb_cdc_print_field("gx:", sample.gx);
-        usb_cdc_print_field("gy:", sample.gy);
-        usb_cdc_print_field("gz:", sample.gz);
+        // Raw-count debug print, decimated: at the gyro-driven sample rates
+        // (1kHz ICM42688P on the F405, 3.2kHz BMI270 on the F411) printing
+        // every sample floods either backend -- a ~60-byte line at 3.2kHz is
+        // ~190KB/s against RTT's 2KB buffer, so nearly everything would drop
+        // and the CPU would burn formatting it. Every 1024th sample is
+        // ~1Hz/~3Hz, plenty for a liveness check.
+        if ((imu_seq & 0x3FFu) == 0u) {
+            dbg_print_field("ax:", sample.ax);
+            dbg_print_field("ay:", sample.ay);
+            dbg_print_field("az:", sample.az);
+            dbg_print_field("gx:", sample.gx);
+            dbg_print_field("gy:", sample.gy);
+            dbg_print_field("gz:", sample.gz);
+            dbg_puts("\r\n");
+        }
 
         // Axis mapping passed through unchanged, chip X/Y/Z as wired on
         // this board, not yet verified against the body frame
@@ -82,8 +85,8 @@ void imu_task(void *arg)
         // is unconditionally true until a real per-sample check exists.
         imu_state_publish(specific_force_mps2, angular_rate_radps, ++imu_seq, os_clock_us_now(), true);
 
-        // ICM42688P gyro+accel  run at 1kHz ODR
-        // Blocks on its INT1 data-ready pulse
+        // Blocks on the chip's INT1 data-ready pulse -- cadence is set by
+        // the gyro ODR each board's imu_init() configures (see bsp/*/imu.c).
         imu_wait_for_sample();
     }
 }

@@ -2,8 +2,7 @@
 #include "../include/os/task.h"
 #include "../include/os/bench.h"
 #include "../include/os/tick.h"
-#include "usb_cdc.h"
-#include "usb_cdc_print.h"
+#include "debug_print.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -37,10 +36,10 @@ void cpu_stats_task(void *arg)
             const char *name = os_task_name(tcb);
 
             name = name ? name : "?";
-            usb_cdc_write((const uint8_t *)name, (uint32_t)strlen(name));
-            usb_cdc_print_field_u32(" cyc:", cycles);
-            usb_cdc_print_field_u32(" pct:", pct);
-            usb_cdc_write((const uint8_t *)"\r\n", 2u);
+            dbg_puts(name);
+            dbg_print_field_u32(" cyc:", cycles);
+            dbg_print_field_u32(" pct:", pct);
+            dbg_puts("\r\n");
 
             tcb = os_task_list_next(tcb);
         }

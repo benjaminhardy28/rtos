@@ -1,8 +1,7 @@
 #include "tof_flow_task.h"
 #include "uart.h"
 #include "mspv2.h"
-#include "usb_cdc.h"
-#include "usb_cdc_print.h"
+#include "debug_print.h"
 #include "range_flow_state.h"
 #include "../include/os/tick.h"
 #include "../include/os/clock_us.h"
@@ -38,17 +37,17 @@ void tof_flow_task(void *arg)
         while (uart_read_byte(&byte)) {
             kind = mspv2_feed_byte(byte, &data);
             if (kind == MSPV2_SENSOR_RANGEFINDER) {
-                usb_cdc_print_field_u32("range_q:", data.quality);
-                usb_cdc_print_field_i32("dist_mm:", data.distance_mm);
-                usb_cdc_write((const uint8_t *)"\r\n", 2u);
+                dbg_print_field_u32("range_q:", data.quality);
+                dbg_print_field_i32("dist_mm:", data.distance_mm);
+                dbg_puts("\r\n");
 
                 range_flow_publish_range(data.distance_mm / 1000.0, ++range_seq, os_clock_us_now(),
                                           data.quality >= RANGE_QUALITY_MIN);
             } else if (kind == MSPV2_SENSOR_OPTIC_FLOW) {
-                usb_cdc_print_field_u32("flow_q:", data.quality);
-                usb_cdc_print_field_i32("mx:", data.motion_x);
-                usb_cdc_print_field_i32("my:", data.motion_y);
-                usb_cdc_write((const uint8_t *)"\r\n", 2u);
+                dbg_print_field_u32("flow_q:", data.quality);
+                dbg_print_field_i32("mx:", data.motion_x);
+                dbg_print_field_i32("my:", data.motion_y);
+                dbg_puts("\r\n");
 
                 double flow_radps[2] = {
                     data.motion_x * FLOW_COUNTS_TO_RADPS,
