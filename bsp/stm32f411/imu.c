@@ -79,7 +79,7 @@ static int8_t platform_read(uint8_t reg_addr, uint8_t *data, uint32_t len, void 
     for (i = 1; i < total; i++) {
         tx[i] = 0xFFu;
     }
-    // DMA frees imu_task's core for the ~625us gyro sample period's other
+    // DMA frees imu_task's core for the ~312us gyro sample period's other
     // work (tof_flow_task) instead of spin-polling SPI->SR for the whole
     // transfer -- see spi.h's comment on spi1_transfer_dma(). Only wired
     // up for SPI1 (DMA2 Stream2/3); SPI_BUS_2 callers still get the plain
@@ -181,7 +181,7 @@ int imu_init(spi_bus_t bus)
     // see bmi2_sec_init()'s comment). While it's on, every bmi2_get_regs()
     // call -- including our per-sample imu_read() -- tacks on a 450us
     // wake-up delay (bmi2.c's BMI2_ENABLE branch), which alone blows the
-    // ~625us budget between INT1 pulses at 1600Hz gyro ODR. Disabling it
+    // ~312us budget between INT1 pulses at 3200Hz gyro ODR. Disabling it
     // drops that to 2us and is what actually lets imu_task re-block between
     // samples instead of running flat-out and starving tof_flow_task.
     rslt = bmi2_set_adv_power_save(BMI2_DISABLE, &g_imu_dev);
@@ -200,13 +200,19 @@ int imu_init(spi_bus_t bus)
     // attitude estimation here, and running it faster just captures more
     // motor/propeller vibration noise for no benefit. Gyro drives the fast
     // rate loop, so it gets to run ahead of our poll rate (see app.c) --
-    // each snapshot we read is then at most ~625us stale instead of ~5ms.
+    // each snapshot we read is then at most ~312us stale instead of ~5ms.
     sens_cfg[0].cfg.acc.odr = BMI2_ACC_ODR_200HZ;
     sens_cfg[0].cfg.acc.range = BMI2_ACC_RANGE_8G;
     sens_cfg[0].cfg.acc.bwp = BMI2_ACC_NORMAL_AVG4;
     sens_cfg[0].cfg.acc.filter_perf = BMI2_PERF_OPT_MODE;
 
-    sens_cfg[1].cfg.gyr.odr = BMI2_GYR_ODR_1600HZ;
+    // 3.2kHz is the BMI270's highest gyro ODR (BMI2_GYR_ODR_3200HZ is the
+    // top encoding in bmi2_defs.h -- there is no 6.4kHz mode on this part).
+    // Chosen to get as close as this bench board can to the 8kHz the F405
+    // drone's ICM42688P will eventually run (see TODO.md's multirate
+    // section). Budget: INT1 every 312.5us vs ~120us imu_read at 3.125MHz
+    // SPI (DMA-backed, see platform_read above).
+    sens_cfg[1].cfg.gyr.odr = BMI2_GYR_ODR_3200HZ;
     sens_cfg[1].cfg.gyr.range = BMI2_GYR_RANGE_2000;
     sens_cfg[1].cfg.gyr.bwp = BMI2_GYR_NORMAL_MODE;
     sens_cfg[1].cfg.gyr.noise_perf = BMI2_PERF_OPT_MODE;
@@ -222,7 +228,7 @@ int imu_init(spi_bus_t bus)
     // read required). This is what the EXTI line on the MCU side will
     // wake imu_task from, instead of imu_task polling on the OS tick.
     // Note BMI2_DRDY_INT is a single combined "data ready" bit -- INT1
-    // will fire at the OR of accel (200Hz) and gyro (800Hz) events, not
+    // will fire at the OR of accel (200Hz) and gyro (3200Hz) events, not
     // just gyro, since both sensors are enabled below.
     struct bmi2_int_pin_config int_cfg = {
         .pin_type = BMI2_INT1,

@@ -46,6 +46,12 @@ void imu_task(void *arg)
     imu_state_init();
 
     for (;;) {
+        // Block for the data-ready pulse BEFORE reading: reading first
+        // published an all-zero sample marked valid on the very first
+        // iteration (observed on hardware), because the chip hadn't
+        // produced anything yet when imu_init() returned.
+        imu_wait_for_sample();
+
         g_in_task_0 = 1;
         imu_read(&sample);
         g_in_task_0 = 2;
@@ -84,9 +90,5 @@ void imu_task(void *arg)
         // quality byte. WHO_AM_I was only checked once at imu_init(); valid
         // is unconditionally true until a real per-sample check exists.
         imu_state_publish(specific_force_mps2, angular_rate_radps, ++imu_seq, os_clock_us_now(), true);
-
-        // Blocks on the chip's INT1 data-ready pulse -- cadence is set by
-        // the gyro ODR each board's imu_init() configures (see bsp/*/imu.c).
-        imu_wait_for_sample();
     }
 }

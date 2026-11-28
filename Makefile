@@ -258,6 +258,7 @@ SRCS := \
 	app/cpu_stats_task.c \
 	app/debug_print.c \
 	third_party/tinyusb/compat/tusb_libc.c \
+	app/flight_task.c \
 	flight/generated/flightNav.c \
 	flight/generated/rate_kernel.c \
 	flight/src/flight_codec.c \

@@ -4,6 +4,7 @@
 #include "imu_task.h"
 #include "cpu_stats_task.h"
 #include "tof_flow_task.h"
+#include "flight_task.h"
 #include "debug_print.h"
 #ifdef STM32F405xx
 #include "usb_cdc.h"
@@ -64,4 +65,14 @@ void os_app_main(void)
 #ifdef STM32F405xx
     os_task_create(OS_TASK_LOW, dshot_task, NULL, 128, "dshot"); // Stage M1 motor timer bring-up, see bsp/stm32f405/dshot.c
 #endif
+
+    // Same priority as imu_task: both spend most of their time blocked
+    // (interrupt wait / tick delay), so sharing a priority level doesn't
+    // starve either one. Needs 1024 words (see kernel/kalloc.h),
+    // flightLive_step() alone uses ~472 of them. Return value checked,
+    // unlike the tasks above: silently failing to create this one would
+    // mean the flight controller never runs at all, with no other signal.
+    if (os_task_create(OS_TASK_HIGH, flight_task, NULL, 1024, "flight") != 0) {
+        dbg_puts("flight_task creation failed\r\n");
+    }
 }
