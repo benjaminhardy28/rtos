@@ -52,7 +52,9 @@ else ifeq ($(BOARD),stm32f411)
 CPU                   := cortex-m4
 LD_SCRIPT             := linker/stm32f411.ld
 BSP_DIR               := bsp/stm32f411
-BSP_SRC               := $(BSP_DIR)/systick.c
+# rate_timer.c: TIM2 2kHz wake for the rate/PID task (see its header) --
+# F411-only for now, the F405's TIM2 is claimed by DSHOT.
+BSP_SRC               := $(BSP_DIR)/systick.c $(BSP_DIR)/rate_timer.c
 RENODE_RUN_SCRIPT     := scripts/renode/stm32f411_run.resc
 RENODE_DEBUG_SCRIPT   := scripts/renode/stm32f411_debug.resc
 CMSIS_DEV_DIR         := third_party/cmsis_device_f4/include
@@ -61,7 +63,11 @@ LL_DIR                := third_party/stm32f4xx_ll
 # the same fpv4-sp-d16 single-precision FPU, and OS_FPU_PRESENT turns on the
 # CPACR enable in startup.c, the S16-S31 save/restore in port.c's PendSV,
 # and the matching stack-frame init in kernel/task.c.
-CHIP_CFLAGS           := -DSTM32F411xE -mfloat-abi=hard -mfpu=fpv4-sp-d16 -DOS_FPU_PRESENT
+# FLIGHT_GYRO_FS_3200: this board's BMI270 caps at 3.2kHz ODR, so the
+# flight gyro filter is retuned for it (see flight/src/flight_gyro.c);
+# every other build (incl. stm32f405/ICM42688P) gets the upstream 8kHz
+# tuning by default.
+CHIP_CFLAGS           := -DSTM32F411xE -mfloat-abi=hard -mfpu=fpv4-sp-d16 -DOS_FPU_PRESENT -DFLIGHT_GYRO_FS_3200
 SYSTEM_SRC            := third_party/cmsis_device_f4/src/system_stm32f4xx.c
 # spi.c/uart.c/clock.c are hand-rolled raw-register code, not LL -- the LL
 # driver tree is vendored for future use but nothing calls into it yet, so

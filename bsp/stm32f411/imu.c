@@ -3,6 +3,7 @@
 #include "bmi2.h"
 #include "bmi270.h"
 #include "../../include/os/bench.h"
+#include "../../include/os/clock_us.h"
 #include "../../include/os/semaphore.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -145,16 +146,28 @@ static void imu_int_gpio_init(void)
     NVIC_ISER0 |= IMU_INT1_IRQ_BIT;
 }
 
+// Timestamp of the most recent INT1 pulse, stamped in the ISR itself so it
+// reflects when the sample was actually ready, not when imu_task got
+// scheduled to read it -- task-level timestamps jitter by whole scheduling
+// slices, which the rate loop's gyro filter spacing gate can't tolerate.
+static volatile uint64_t g_imu_drdy_us;
+
 void EXTI1_IRQHandler(void)
 {
     EXTI->PR = (1u << IMU_INT1_PIN); // w1c: clears the pending bit
+    g_imu_drdy_us = os_clock_us_now(); // ISR-safe: PRIMASK-guarded internally
     os_sem_give(&g_imu_data_ready);
+}
+
+uint64_t imu_last_drdy_us(void)
+{
+    return g_imu_drdy_us;
 }
 
 int imu_init(spi_bus_t bus)
 {
     spi_config_t cfg = {
-        .baud_hz = 4000000u, // lands on /32 = 3.125MHz actual (100MHz APB2, see spi.c's baud_prescaler) -- well under the BMI270's 10MHz SPI max, keeps 3x bit-timing margin since the bus has no error detection; benchmarked imu_read at ~188us @ 1.5625MHz, expect ~120us here
+        .baud_hz = 8000000u, // lands on /16 = 6.25MHz actual (100MHz APB2, see spi.c's baud_prescaler) -- still well under the BMI270's 10MHz SPI max. Was 3.125MHz (~120us imu_read); the faster read matters for the rate loop: sample capture-to-publish lag is on flight_rate_step's 500us freshness budget, and at 3.125MHz the worst-case age (297us chip sample period + ~150us read/publish) sat exactly on the limit, faulting the step on the slow chip-vs-slot clock beat (~every 5s, F411 bench)
         .cpol = 1,
         .cpha = 1, // SPI mode 3, per BMI270 datasheet
         .lsb_first = 0,

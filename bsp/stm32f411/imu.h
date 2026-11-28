@@ -21,3 +21,8 @@ void imu_read(imu_sample_t *out);
 // BMI270's INT1 data-ready pulse wakes it (see EXTI1_IRQHandler in imu.c) --
 // replaces polling imu_read() on a fixed OS tick delay.
 void imu_wait_for_sample(void);
+
+// Microsecond timestamp of the most recent INT1 data-ready pulse, stamped
+// inside the ISR (scheduling-jitter-free). This is the capture time the
+// rate loop's gyro filter wants -- see app/bringup/rate_loop_test.c.
+uint64_t imu_last_drdy_us(void);

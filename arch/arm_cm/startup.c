@@ -59,6 +59,11 @@ void USART1_IRQHandler(void);
 // Other boards never enable this IRQ.
 void OTG_FS_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
 
+// Weak for the same reason as the handlers above: only bsp/stm32f411/
+// rate_timer.c defines a real TIM2_IRQHandler (2kHz rate-loop wake).
+// Other boards never enable TIM2's IRQ in NVIC.
+void TIM2_IRQHandler(void) __attribute__((weak, alias("Default_Handler")));
+
 __attribute__((section(".isr_vector"))) // place vector table in special section for vector table, defined at address 0x0
 const isr_t isr_vector[] = {
   (isr_t)&_estack,
@@ -77,6 +82,7 @@ const isr_t isr_vector[] = {
   [16 ... 82] = Default_Handler, // IRQ0-66 -- unused, never enabled in NVIC (except EXTI1/EXTI4/USART1/DMA2_Stream2 below)
   [23] = EXTI1_IRQHandler,       // EXTI1_IRQn = 7 -> vector index 16+7
   [26] = EXTI4_IRQHandler,       // EXTI4_IRQn = 10 -> vector index 16+10
+  [44] = TIM2_IRQHandler,        // TIM2_IRQn = 28 -> vector index 16+28
   [53] = USART1_IRQHandler,      // USART1_IRQn = 37 -> vector index 16+37
   [74] = DMA2_Stream2_IRQHandler, // DMA2_Stream2_IRQn = 58 -> vector index 16+58
   [83] = OTG_FS_IRQHandler,      // OTG_FS_IRQn = 67 -> vector index 16+67

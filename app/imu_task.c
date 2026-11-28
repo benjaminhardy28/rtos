@@ -27,6 +27,17 @@ volatile int g_imu_init_result;
 
 int g_in_task_0 = 0;
 
+// Per-sample extension point: called after every imu_state_publish() with
+// the converted body rates and the publish timestamp. The default is a
+// no-op; app/bringup/rate_loop_test.c overrides it (strong definition) to
+// feed flight_gyro_push() without this shared file knowing about the rate
+// loop. Same weak-override pattern as the ISR handlers in startup.c.
+__attribute__((weak)) void imu_sample_hook(uint64_t capture_us, const double angular_rate_radps[3])
+{
+    (void)capture_us;
+    (void)angular_rate_radps;
+}
+
 void imu_task(void *arg)
 {
     imu_sample_t sample;
@@ -60,9 +71,11 @@ void imu_task(void *arg)
         // (1kHz ICM42688P on the F405, 3.2kHz BMI270 on the F411) printing
         // every sample floods either backend -- a ~60-byte line at 3.2kHz is
         // ~190KB/s against RTT's 2KB buffer, so nearly everything would drop
-        // and the CPU would burn formatting it. Every 1024th sample is
-        // ~1Hz/~3Hz, plenty for a liveness check.
-        if ((imu_seq & 0x3FFu) == 0u) {
+        // and the CPU would burn formatting it. Every 16384th sample (~5s at
+        // 3.2kHz) is enough for a liveness check; anything more frequent
+        // showed up as >1.25ms sample gaps that fault the rate loop's gyro
+        // continuity contract (observed on the F411 bench).
+        if ((imu_seq & 0x3FFFu) == 0u) {
             dbg_print_field("ax:", sample.ax);
             dbg_print_field("ay:", sample.ay);
             dbg_print_field("az:", sample.az);
@@ -89,6 +102,9 @@ void imu_task(void *arg)
         // No per-sample health signal from this sensor, unlike MSPv2's
         // quality byte. WHO_AM_I was only checked once at imu_init(); valid
         // is unconditionally true until a real per-sample check exists.
-        imu_state_publish(specific_force_mps2, angular_rate_radps, ++imu_seq, os_clock_us_now(), true);
+        uint64_t capture_us = os_clock_us_now();
+
+        imu_state_publish(specific_force_mps2, angular_rate_radps, ++imu_seq, capture_us, true);
+        imu_sample_hook(capture_us, angular_rate_radps);
     }
 }
