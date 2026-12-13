@@ -17,7 +17,7 @@ BOARD ?= stm32f103c8t6
 # -------- Paths --------
 BUILD_DIR := build
 ELF       := $(BUILD_DIR)/rtos.elf
-APP_SRC   ?= app/app_main.c
+APP_SRC   ?= app/app_queue.c
 
 ifeq ($(BOARD),stm32f103)
 LD_SCRIPT            := linker/stm32f103.ld

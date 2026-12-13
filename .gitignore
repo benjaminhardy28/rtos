@@ -65,5 +65,4 @@ rtos overview.md
 
 # not ready, need hardware lol
 bench/
-include/os/bench.h
 scripts/analyze_bench.py

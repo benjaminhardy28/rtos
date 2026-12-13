@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, improved-performance]
   pull_request:
 
 env:
@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [stm32f103]
+        board: [stm32f103, stm32f103c8t6]
     steps:
       - uses: actions/checkout@v4
 
@@ -23,7 +23,7 @@ jobs:
         uses: carlosperate/arm-none-eabi-gcc-action@v1
 
       - name: Build
-        run: make build RENODE_BOARD=${{ matrix.board }}
+        run: make build BOARD=${{ matrix.board }}
 
       - name: Report size
         run: arm-none-eabi-size build/rtos.elf
@@ -45,7 +45,7 @@ jobs:
         uses: carlosperate/arm-none-eabi-gcc-action@v1
 
       - name: Build (stm32f103)
-        run: make build RENODE_BOARD=stm32f103
+        run: make build BOARD=stm32f103
 
       - name: Install Renode (portable)
         run: |

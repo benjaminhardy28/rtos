@@ -5,11 +5,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Blinks the Blue Pill's onboard LED (PC13). Unlike app_LED.c's external
-// LEDs on GPIOA, PC13 is wired active-low on this board -- driving it low
-// turns the LED on, so led_on()/led_off() below are inverted relative to
-// a normal push-pull LED.
-
 #define RCC_APB2ENR        (*(volatile uint32_t *)0x40021018u)
 #define RCC_APB2ENR_IOPCEN (1u << 4) // GPIOC clock enable
 
