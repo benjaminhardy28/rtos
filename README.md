@@ -118,7 +118,7 @@ FLASH + RAM ADDRESS MAP (STM32F103 "high-density", flash aliased to 0x0)
 
 **Growth directions**: MSP grows downward from `_estack = 0x20010000` into `RAM_KERNEL`'s free space — one stack, shared by every exception handler, never task-specific. PSP also grows downward, but *within* whichever 1KB block in the `.stack.user` pool belongs to the currently running task — each task's stack is independent and bounded to its own block.
 
-The privilege boundary sits exactly at `0x20008000` — the MPU makes `RAM_USER` fully accessible to unprivileged code and `RAM_KERNEL` privileged-RW-only, so no task can ever directly touch a TCB, the kernel object pool, or the MSP stack — only kernel code running in Handler/privileged mode can.
+The privilege boundary sits at `0x20008000`. The MPU makes `RAM_USER` fully accessible to unprivileged code and `RAM_KERNEL` privileged-RW-only, so no task can ever directly touch a TCB, the kernel object pool, or the MSP stack. This was only kernel code running in Handler/privileged mode can.
 
 ## Startup Script
 
