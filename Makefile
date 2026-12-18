@@ -77,6 +77,11 @@ SRCS := \
 	kernel/kalloc.c \
 	$(BSP_SRC)
 
+# The kernel test app pulls in one file per tested subsystem.
+ifeq ($(APP_SRC),tests/kernel_test.c)
+SRCS += $(wildcard tests/kernel/*.c)
+endif
+
 OBJS := $(SRCS:%.c=$(BUILD_DIR)/%.o)
 
 .PHONY: build check-board bench-sched renode renode-debug debug sections segments symbols disasm clean
