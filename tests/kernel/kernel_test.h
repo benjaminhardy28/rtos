@@ -42,6 +42,7 @@ void kt_queue_tests(void);     // section 7
 void kt_lfqueue_tests(void);   // section 8
 void kt_mempool_tests(void);   // section 9
 void kt_task_tests(void);      // section 10, exhausts task slots so keep last
+void kt_deadline_tests(void);  // section 11, periodic wait and deadline misses
 
 // The round robin workers must exist from boot since there is no task
 // delete. The harness calls this from os_app_main.

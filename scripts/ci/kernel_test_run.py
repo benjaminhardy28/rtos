@@ -24,6 +24,7 @@ SECTIONS = [
     "lock-free SPSC queue",
     "mempool",
     "task accounting + capacity",
+    "periodic wait + deadline tracking",
 ]
 NOT_RUN = 0xFFFFFFFF  # per section marker set before the runner starts
 

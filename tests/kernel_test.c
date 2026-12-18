@@ -164,6 +164,7 @@ static void kt_runner(void *arg)
     kt_queue_tests();
     kt_lfqueue_tests();
     kt_mempool_tests();
+    kt_deadline_tests();
     kt_task_tests(); // exhausts task slots so keep last
 
     os_rtt_puts("=== kernel_test: totals ===\r\npass: ");

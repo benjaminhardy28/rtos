@@ -4,6 +4,10 @@
 
 extern void os_port_pendsv_trigger(void);
 
+// compile time error to ensure TCBs are sized for fixed size kernel object pool
+_Static_assert(sizeof(os_tcb_t) <= OS_KERNEL_OBJECT_BLOCK_SIZE,
+               "os_tcb_t no longer fits a kernel object pool block");
+
 uint32_t volatile g_first_switch;
 
 os_tcb_t *g_current = NULL;
@@ -113,6 +117,9 @@ int os_task_create_internal(os_tcb_t *tcb, os_task_priority_t priority, os_task_
   tcb->blocked_on = NULL;
   tcb->wake_tick = 0;
   tcb->wait_result = 0;
+  tcb->period = 0;
+  tcb->release_tick = 0;
+  tcb->deadlines_missed = 0;
   tcb->next = NULL;
   tcb->prev = NULL;
   tcb->timeout_next = NULL;

@@ -32,6 +32,9 @@ typedef struct os_tcb_t {
   os_mutex_t *blocked_on; // pointer to the mutex the task is waiting on, if any
   uint32_t wake_tick; // tick count at which the task should be woken up (for timeouts)
   int wait_result;
+  uint32_t period; // period in ticks for periodic tasks, 0 = not periodic
+  uint32_t release_tick; // absolute tick of this job's release, its deadline is release_tick + period
+  uint32_t deadlines_missed; // count of missed period deadlines
 } os_tcb_t;
 
 extern os_tcb_t *g_current;
