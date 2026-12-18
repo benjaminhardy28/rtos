@@ -1,6 +1,10 @@
 # RTOS
 
-This is a project that I have been working on during my free time to gain a deeper understanding of Real Time Operating Systems (RTOS). The RTOS is designed for an ARM Cortex-M3 processor and I'm targetting a STM32, using renode for emulation and a physical STM32f103 board. A lot of the design decisions and features of this RTOS were built for learning purposes, including the kernel vs user space seperation. I'm also working on benchmarking how design choices can impact latency, like by comparing the blocking vs lockfree queue.
+This is a project that I have been working on during my free time to gain a deeper understanding of Real Time Operating Systems (RTOS). The RTOS is designed for an ARM Cortex-M3 processor and I'm targetting a STM32, using renode for emulation and a physical STM32f103 board. A lot of the design decisions and features of this RTOS were built for learning purposes, including the kernel vs user space separation. I'm also working on benchmarking how design choices can impact latency, like by comparing the blocking vs lockfree queue.
+
+### Branches
+
+**Note:** I ended up building a version of this RTOS without the kernel/user space separation, eliminating the need for an SVC trap. That work is on the `improved-performance` branch, which is where most my active development happens.
 
 ## Getting Started
 
@@ -58,7 +62,7 @@ FLASH + RAM ADDRESS MAP (STM32F103 "high-density", flash aliased to 0x0)
            │  FLASH_KERNEL       256 KB    │
            │  ┌────────────────────────┐  │
            │  │ .text.kernel             │  │  privileged-only kernel code
-           │  │ .rodata.kernel           │  │  (+ catch-all .text*/.rodata* —
+           │  │ .rodata.kernel           │  │  (+ catch-all .text*/.rodata*:
            │  │ (+ generic .text*/.rodata*)│ │   anything not tagged .user lands
            │  └────────────────────────┘  │   here by default)
 0x00080000 └──────────────────────────────┘
@@ -98,7 +102,7 @@ FLASH + RAM ADDRESS MAP (STM32F103 "high-density", flash aliased to 0x0)
            │  │         ▼                │  │    SysTick/PendSV/SVC/faults/Reset
            │  │         ▼                │  │    (Handler mode ALWAYS uses MSP,
            │  │         ▼                │  │    regardless of which task was
-           │  │         ▼                │  │    interrupted — no per-task MSP)
+           │  │         ▼                │  │    interrupted, no per-task MSP)
            │  │      free space          │  │
            │  └────────────────────────┘  │
 0x20010000 └──────────────────────────────┘   ◄── _estack (top of RAM_KERNEL)
@@ -114,11 +118,11 @@ FLASH + RAM ADDRESS MAP (STM32F103 "high-density", flash aliased to 0x0)
 |---|---|---|---|---|
 | Task stack pool | 1 KB (`OS_TASK_STACK_WORDS=256` words) | 8 (`OS_TASK_STACK_COUNT`) | 8 KB | `RAM_USER` / `.stack.user` |
 | Kernel object pool | 64 B (`OS_KERNEL_OBJECT_BLOCK_SIZE`) | 32 (`OS_KERNEL_OBJECT_COUNT`) | 2 KB | `RAM_KERNEL` / `.bss.kernel` |
-| MSP stack | — | 1 (shared) | unbounded, no guard | `RAM_KERNEL`, below `_estack` |
+| MSP stack | n/a | 1 (shared) | unbounded, no guard | `RAM_KERNEL`, below `_estack` |
 
-**Growth directions**: MSP grows downward from `_estack = 0x20010000` into `RAM_KERNEL`'s free space — one stack, shared by every exception handler, never task-specific. PSP also grows downward, but *within* whichever 1KB block in the `.stack.user` pool belongs to the currently running task — each task's stack is independent and bounded to its own block.
+**Growth directions**: MSP grows downward from `_estack = 0x20010000` into `RAM_KERNEL`'s free space: one stack, shared by every exception handler, never task-specific. PSP also grows downward, but *within* whichever 1KB block in the `.stack.user` pool belongs to the currently running task. Each task's stack is independent and bounded to its own block.
 
-The privilege boundary sits at `0x20008000`. The MPU makes `RAM_USER` fully accessible to unprivileged code and `RAM_KERNEL` privileged-RW-only, so no task can ever directly touch a TCB, the kernel object pool, or the MSP stack. This was only kernel code running in Handler/privileged mode can.
+The privilege boundary sits at `0x20008000`. The MPU makes `RAM_USER` fully accessible to unprivileged code and `RAM_KERNEL` privileged-RW-only, so no task can ever directly touch a TCB, the kernel object pool, or the MSP stack. This way only kernel code running in Handler/privileged mode can.
 
 ## Startup Script
 
@@ -126,4 +130,4 @@ On reset, the initial data values are copied into RAM and the zero-initialized m
 
 ## Benchmarking
 
-I've currently implemented a framework for benchmarking cycle counts using the DWT (Data Watch Trace) register, which is also supported with renode. I am working on implementing an interface for using RTT (Real Time Transfer) to test with the physical STM32 board.
+I've currently implemented a framework for benchmarking cycle counts using the DWT (Data Watch Trace) register, which is also supported with renode.

@@ -6,9 +6,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Priority-inversion scenario: L locks the mutex, H preempts and blocks on it boosting L to
- * HIGH so M can't preempt; L unlocks, H acquires the mutex and sets g_pi_high_acquired = 1.
- * Without PI, M would preempt L on creation and spin forever, so H never acquires it. */
+/* Priority inversion scenario: L locks the mutex, H blocks on it and boosts L so M
+ * can't preempt. L unlocks, then H acquires the mutex and sets g_pi_high_acquired. */
 
 #define PI_BUSY_ITERS 50000u
 
@@ -74,7 +73,6 @@ OS_USER_TEXT void os_app_main(void) {
     os_mutex_init(&g_pi_mutex);
 
     os_task_create(OS_TASK_LOW, pi_low_task, NULL, 256);
-    /* H and M are created dynamically by pi_low_task, not here -- creating
-     * them up front would let H (highest priority) run first and block
-     * before L ever gets a chance to lock the mutex. */
+    /* H and M are created by pi_low_task, not here. Creating them up front
+     * would let H run and block before L ever locks the mutex. */
 }

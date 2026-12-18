@@ -3,9 +3,8 @@
 #include "../include/os/task.h"
 #include <stdint.h>
 
-// Debug variables to watch -- OS_USER_BSS since worker_task/pinger_task run unprivileged;
-// without it these fall into the linker script's .bss.kernel catch-all (privileged-only
-// RAM) and fault the instant an unprivileged task touches them.
+// Debug variables to watch. OS_USER_BSS since the tasks run unprivileged and
+// would fault touching the kernel .bss catch-all.
 OS_USER_BSS volatile uint32_t g_yield_start_cycle;
 OS_USER_BSS volatile uint32_t g_yield_end_cycle;
 OS_USER_BSS volatile uint32_t g_yield_latency_cycles;

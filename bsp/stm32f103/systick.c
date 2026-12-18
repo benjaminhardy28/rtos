@@ -1,6 +1,5 @@
-// SysTick is part of the ARMv7-M core (System Control Space), not a vendor peripheral, so
-// this has no chip-specific logic yet -- it's its own BSP purely so STM32F103 has its own
-// place to grow chip-specific peripheral code (CAN, GPIO, USART, ...).
+// SysTick is part of the ARMv7-M core, not a vendor peripheral, so nothing here is
+// chip specific yet. This BSP is a place to grow STM32F103 peripheral code.
 #include "systick.h"
 
 #define SYST_CSR (*(volatile uint32_t *)0xE000E010u) // Control and Status Register: Enables the counter, interrupt and selects the clock source

@@ -7,9 +7,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Two LEDs, one mutex: task0 (PA9) and task1 (PA12) both have to take
-// g_led_mutex before they're allowed to light their LED, so only one LED
-// is ever lit at a time -- the mutex is what makes them "compete".
+// Two LEDs, one mutex: task0 (PA9) and task1 (PA12) both take g_led_mutex
+// before lighting their LED, so only one LED is ever lit at a time.
 
 #define RCC_APB2ENR       (*(volatile uint32_t *)0x40021018u)
 #define RCC_APB2ENR_IOPAEN (1u << 2) // GPIOA clock enable

@@ -21,11 +21,8 @@ extern os_tcb_t *os_current_tcb(void);
 extern void os_commit_switch(void);
 extern volatile uint32_t g_first_switch;
 
-// Set by os_port_mpu_init() once it confirms the MPU is present; read by
-// PendSV_Handler to decide task privilege. Chips without an MPU (DREGION
-// field reads 0) can't grant unprivileged code any PPB/DWT access at all,
-// so on those, tasks run privileged instead of losing memory protection
-// AND peripheral access for nothing.
+// Set by os_port_mpu_init() when the MPU is present. PendSV_Handler reads it
+// to decide task privilege. Tasks run privileged on chips without an MPU.
 OS_KERNEL_BSS volatile uint32_t g_mpu_present;
 
 #define SCB_ICSR   (*(volatile uint32_t *)0xE000ED04u) // Interrupt Control and State Register
@@ -53,9 +50,8 @@ OS_KERNEL_BSS volatile uint32_t g_mpu_present;
 #define MPU_ATTR_DEVICE      (1u << 16) // TEX=000, C=0, B=1 -> Device memory, for MMIO peripheral regions
 #define MPU_REGION_ENABLE    (1u << 0)
 
-// DWT_CTRL..DWT_PCSR (0xE0001000-0xE000101F): smallest MPU region (32B, size-aligned)
-// covering DWT_CYCCNT so unprivileged app code (benchmark/bench_clock.c) can read the
-// cycle counter directly without SVC overhead. Read-only: app code must not reconfigure DWT_CTRL.
+// Smallest MPU region (32B) covering DWT_CYCCNT so unprivileged app code can read
+// the cycle counter without SVC overhead. Read only so apps can't touch DWT_CTRL.
 #define DWT_PERIPH_REGION_BASE 0xE0001000u
 #define DWT_PERIPH_REGION_SIZE 32u
 
@@ -184,10 +180,8 @@ OS_KERNEL_TEXT __attribute__((naked)) void SVC_Handler(void) {
   );
 }
 
-// Entry trampoline for every task: r0 = arg, r1 = real entry point (set by
-// os_task_create_internal). Tail-jumps to entry() with lr = os_task_exit_trap, as if
-// entry() had been called directly; never touches CONTROL since PendSV_Handler already set
-// task privilege (unprivileged if an MPU is present, privileged otherwise) before landing here.
+// Entry trampoline for every task: r0 = arg, r1 = entry point. Jumps to entry()
+// with lr = os_task_exit_trap. PendSV_Handler already set task privilege.
 OS_USER_TEXT __attribute__((naked)) void os_task_start_trampoline(void) { // must be user-accessible flash: PendSV_Handler sets its privilege level before landing here
   __asm volatile(
     "ldr r2, =os_task_exit_trap \n"

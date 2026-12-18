@@ -1,12 +1,5 @@
-// RCC (Reset and Clock Control) bring-up for real STM32F103 silicon: HSE 8MHz
-// crystal -> PLL x9 -> 72MHz SYSCLK, the chip's rated max.
-//
-// Only meaningful on real hardware. Renode's platform files
-// (scripts/renode/*.repl) don't model RCC at all -- an unmapped register read
-// there returns 0 forever, so the HSERDY/PLLRDY/SWS polls below would spin
-// forever and hang the boot. This file is only compiled/called when building
-// with HW=1 (see Makefile); the default Renode build never touches RCC and
-// stays on the fixed frequency Renode's SysTick/DWT models assume.
+// RCC bring up for real STM32F103 silicon: HSE 8MHz crystal, PLL x9, 72MHz SYSCLK.
+// Only built with HW=1. Renode doesn't model RCC so the ready polls below would hang.
 #include "clock.h"
 
 #define RCC_CR    (*(volatile uint32_t *)0x40021000u)
@@ -30,9 +23,8 @@
 
 void clock_init(void)
 {
-  // Flash must be able to keep up with 72MHz fetches before we switch SYSCLK
-  // to the PLL -- doing this after would fetch instructions faster than
-  // flash can deliver them.
+  // Flash wait states must be set before switching SYSCLK to the PLL or
+  // fetches would outrun flash.
   FLASH_ACR = FLASH_ACR_PRFTBE | FLASH_ACR_LATENCY_2WS;
 
   RCC_CR |= RCC_CR_HSEON;
