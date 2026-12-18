@@ -1,6 +1,6 @@
 # RTOS
 
-This is a project that I have been working on during my free time to gain a deeper understanding of Real Time Operating Systems (RTOS). The RTOS is designed for an ARM Cortex-M3 processor and I'm targetting a STM32, using renode for emulation and a physical STM32f103 board. A lot of the design decisions and features of this RTOS were built for learning purposes, including the kernel vs user space seperation. I'm also working on benchmarking how design choices can impact latency, like by comparing the blocking vs lockfree queue.
+This is a project that I have been working on during my free time to gain a deeper understanding of Real Time Operating Systems (RTOS). The RTOS is designed for an ARM Cortex-M3 processor and I'm targetting a STM32, using renode for emulation and a physical STM32f103 board. A lot of the design decisions and features of this RTOS were built for learning purposes. I'm also working on benchmarking how design choices can impact latency, like by comparing the blocking vs lockfree queue.
 
 ## Getting Started
 
@@ -22,9 +22,13 @@ The kernel uses fixed priority preemptive scheduling. For same priority tasks, i
 
 A global timeout queue is used to store tasks that are timed out, currently only used for storing tasks that voluntarily sleep or block with a timout. These tasks are sorted by their wake tick, and the head of the timeout queue is checked on each systick. 
 
+## Periodic Tasks
+
+Period deadlines are checked using a drift free periodic wait that sleeps until the next absolute release of a fixed cycle. If a task overruns its period, the missed deadlines are counted in its TCB and the next release is advanced by whole periods to catch back up without drifting.
+
 ## Memory Pool
 
-This RTOS uses a static memory pool for deterministic runtime memory allocation. The memory pool is currently used for 2 implementations, one in kernel space to store kernel data structures (ex: Task TCBs which can be initalized at run time) and one for storing task stacks in user space.
+This RTOS uses a static memory pool for deterministic runtime memory allocation. The memory pool is currently used for 2 implementations, one to store kernel data structures (ex: Task TCBs which can be initalized at run time) and one for storing task stacks.
 
 ## Primitives
 
@@ -40,90 +44,79 @@ A lockfree SPSC queue was implemented to learn about low latency lockfree datast
 
 ## Memory Layout
 
-FLASH and RAM are each split in half between user and kernel regions, enforced by the MPU:
+The memory layout is a single flat address space with no MPU and no privilege split, so every task runs privileged:
 
 ```
-FLASH + RAM ADDRESS MAP (STM32F103 "high-density", flash aliased to 0x0)
-════════════════════════════════════════════════════════════════════════
+FLASH + RAM ADDRESS MAP (Blue Pill stm32f103c8t6, the default build)
+══════════════════════════════════════════════════════════════════════
 
-0x00000000 ┌──────────────────────────────┐
-           │  FLASH_USER        256 KB    │
+0x08000000 ┌──────────────────────────────┐
+           │  FLASH               64 KB   │
            │  ┌────────────────────────┐  │
-           │  │ .isr_vector  (256B align)│ │  vector table (link-time, read by core on exception)
+           │  │ .isr_vector (256B align)│ │  vector table (read by the core on exception)
            │  ├────────────────────────┤  │
-           │  │ .text.user              │  │  unprivileged code: syscall wrappers,
-           │  │ .rodata.user             │  │  task trampoline, os_task_exit_trap
-           │  └────────────────────────┘  │
-0x00040000 ├──────────────────────────────┤
-           │  FLASH_KERNEL       256 KB    │
-           │  ┌────────────────────────┐  │
-           │  │ .text.kernel             │  │  privileged-only kernel code
-           │  │ .rodata.kernel           │  │  (+ catch-all .text*/.rodata* —
-           │  │ (+ generic .text*/.rodata*)│ │   anything not tagged .user lands
-           │  └────────────────────────┘  │   here by default)
-0x00080000 └──────────────────────────────┘
+           │  │ .text                  │  │  all code, plus .rodata constants
+           │  │                        │  │  and ARM unwind tables
+           │  ├────────────────────────┤  │
+           │  │ .data load image       │  │  initial values for .data, copied
+           │  └────────────────────────┘  │  into RAM by Reset_Handler at boot
+           │        (unused)              │
+0x08010000 └──────────────────────────────┘
 
-0x20000000 ┌──────────────────────────────┐   ◄── RAM_USER starts
-           │  RAM_USER            32 KB    │       (MPU: unprivileged full access)
+0x20000000 ┌──────────────────────────────┐
+           │  RAM                 20 KB   │
            │  ┌────────────────────────┐  │
-           │  │ .data.user               │  │  unprivileged initialized globals
-           │  │ .bss.user                │  │  unprivileged zero-init globals:
-           │  │                          │  │  g_tick (tagged user-space on
-           │  │                          │  │  purpose, so os_tick_get() can
-           │  │                          │  │  read it with no SVC trap)
+           │  │ .data                  │  │  initialized globals
            │  ├────────────────────────┤  │
-           │  │ .stack.user  = 8 KB      │  │  g_user_stack_pool_storage[8]
-           │  │  ┌──────────────────┐   │  │
-           │  │  │ block 0  (1 KB)  │ ▼ │  │  ◄ each block = OS_TASK_STACK_WORDS(256)
-           │  │  │ block 1  (1 KB)  │ ▼ │  │     × 4 bytes = 1024 B
-           │  │  │ block 2  (1 KB)  │ ▼ │  │
-           │  │  │   ...            │   │  │  PSP for whichever task owns a block
-           │  │  │ block 7  (1 KB)  │ ▼ │  │  grows DOWN within that 1KB slot
-           │  │  └──────────────────┘   │  │  (OS_TASK_STACK_COUNT = 8 tasks max)
-           │  └────────────────────────┘  │
-           │        (unused padding)       │
-0x20008000 ├──────────────────────────────┤   ◄── RAM_USER ends / RAM_KERNEL starts
-           │  RAM_KERNEL           32 KB   │       (MPU: privileged read/write only)
-           │  ┌────────────────────────┐  │
-           │  │ .data.kernel             │  │  privileged initialized globals
-           │  │ .bss.kernel              │  │  g_current, g_next, g_first_switch,
-           │  │                          │  │  g_kernel_object_pool_storage:
-           │  │                          │  │   32 blocks × 64B = 2 KB
-           │  │                          │  │   (currently used for TCBs only;
-           │  │                          │  │    mutexes/semaphores/queues are
-           │  │                          │  │    caller-supplied structs, not
-           │  │                          │  │    pool-allocated)
+           │  │ .bss                   │  │  zero init globals (tick count,
+           │  │                        │  │  scheduler state) plus both
+           │  │                        │  │  static pools:
+           │  │                        │  │
+           │  │  kernel object pool    │  │  32 blocks × 64 B = 2 KB
+           │  │                        │  │  (currently used for TCBs only,
+           │  │                        │  │   mutexes/semaphores/queues are
+           │  │                        │  │   caller supplied structs, not
+           │  │                        │  │   pool allocated)
+           │  │                        │  │
+           │  │  task stack pool       │  │  8 blocks × 1 KB = 8 KB
+           │  │  ┌──────────────────┐  │  │
+           │  │  │ block 0  (1 KB)  │ ▼│  │  ◄ each block = OS_TASK_STACK_WORDS(256)
+           │  │  │ block 1  (1 KB)  │ ▼│  │    words × 4 bytes = 1024 B
+           │  │  │   ...            │  │  │
+           │  │  │ block 7  (1 KB)  │ ▼│  │  PSP for whichever task owns a block
+           │  │  └──────────────────┘  │  │  grows DOWN within that 1 KB slot
            │  ├────────────────────────┤  │
-           │  │  MSP STACK (grows DOWN)  │  │  ◄ single shared stack, used by
-           │  │         ▼                │  │    SysTick/PendSV/SVC/faults/Reset
-           │  │         ▼                │  │    (Handler mode ALWAYS uses MSP,
-           │  │         ▼                │  │    regardless of which task was
-           │  │         ▼                │  │    interrupted — no per-task MSP)
-           │  │      free space          │  │
+           │  │  MSP STACK (grows DOWN)│  │  ◄ single shared stack, used by
+           │  │         ▼              │  │    SysTick/PendSV/faults/Reset
+           │  │         ▼              │  │    (Handler mode ALWAYS uses MSP,
+           │  │         ▼              │  │    no per task MSP)
+           │  │      free space        │  │
            │  └────────────────────────┘  │
-0x20010000 └──────────────────────────────┘   ◄── _estack (top of RAM_KERNEL)
-                                                   loaded into MSP by hardware at reset
-                                                   (isr_vector[0]); starts here and
-                                                   descends into the free space above;
-                                                   NO reserved/bounded region/guard
+0x20005000 └──────────────────────────────┘  ◄ _estack (top of RAM), loaded into
+                                               MSP by hardware at reset
+                                               (isr_vector[0]), starts here and
+                                               descends into the free space above,
+                                               with NO reserved region or guard
 ```
 
 **Key numbers**
 
-| Pool | Block size | Count | Total | Lives in |
-|---|---|---|---|---|
-| Task stack pool | 1 KB (`OS_TASK_STACK_WORDS=256` words) | 8 (`OS_TASK_STACK_COUNT`) | 8 KB | `RAM_USER` / `.stack.user` |
-| Kernel object pool | 64 B (`OS_KERNEL_OBJECT_BLOCK_SIZE`) | 32 (`OS_KERNEL_OBJECT_COUNT`) | 2 KB | `RAM_KERNEL` / `.bss.kernel` |
-| MSP stack | — | 1 (shared) | unbounded, no guard | `RAM_KERNEL`, below `_estack` |
+| Pool | Block size | Count | Total |
+|---|---|---|---|
+| Task stack pool | 1 KB (`OS_TASK_STACK_WORDS=256` words) | 8 (`OS_TASK_STACK_COUNT`) | 8 KB |
+| Kernel object pool | 64 B (`OS_KERNEL_OBJECT_BLOCK_SIZE`) | 32 (`OS_KERNEL_OBJECT_COUNT`) | 2 KB |
+| MSP stack | n/a | 1 (shared) | unbounded, no guard |
 
-**Growth directions**: MSP grows downward from `_estack = 0x20010000` into `RAM_KERNEL`'s free space — one stack, shared by every exception handler, never task-specific. PSP also grows downward, but *within* whichever 1KB block in the `.stack.user` pool belongs to the currently running task — each task's stack is independent and bounded to its own block.
-
-The privilege boundary sits at `0x20008000`. The MPU makes `RAM_USER` fully accessible to unprivileged code and `RAM_KERNEL` privileged-RW-only, so no task can ever directly touch a TCB, the kernel object pool, or the MSP stack. This was only kernel code running in Handler/privileged mode can.
+**Growth directions**: MSP grows downward from `_estack` at the top of RAM. It is a single stack shared by every exception handler, since Handler mode always uses the MSP. Each task runs on the PSP, which also grows downward but within whichever 1KB block in the stack pool belongs to that task, so each task's stack is independent and bounded to its own block.
 
 ## Startup Script
 
-On reset, the initial data values are copied into RAM and the zero-initialized memory is cleared, for both the user and kernel regions. The kernel then sets up its memory pools and creates the idle task, before handing control to the application so it can register its own tasks. Once the application is done registering tasks, the kernel configures the MPU regions, brings up the system clock, and starts the periodic tick timer. It then switches into unprivileged thread mode and triggers the first context switch into a task, handing off control to the scheduler.
+On reset, the initial data values are copied into RAM and the zero-initialized memory is cleared. The kernel then sets up its memory pools and creates the idle task, before handing control to the application so it can register its own tasks. Once the application is done registering tasks, the kernel brings up the system clock and starts the periodic tick timer. It then triggers the first context switch into a task, handing off control to the scheduler.
 
 ## Benchmarking
 
 I've currently implemented a framework for benchmarking cycle counts using the DWT (Data Watch Trace) register, which is also supported with renode. I am working on implementing an interface for using RTT (Real Time Transfer) to test with the physical STM32 board.
+
+## Testing
+
+An on target kernel test suite covers the scheduler, tasks, semaphores, mutexes, queues (blocking and lockfree), the memory pool, the tick, and periodic deadlines. `make kernel-test` builds the suite and runs it headless under Renode, and the same run is wired into CI.
