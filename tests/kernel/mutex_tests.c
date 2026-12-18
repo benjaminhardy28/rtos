@@ -1,5 +1,5 @@
 // Mutex tests: API semantics, contention handoff, priority inheritance.
-// Runner is MEDIUM; jobs run on the harness HIGH/LOW workers.
+// Runner is MEDIUM and jobs run on the harness HIGH/LOW workers.
 
 #include "kernel_test.h"
 #include "../../include/os/mutex.h"
@@ -40,14 +40,14 @@ static void job_low_pi(void)
 
 static void test_mutex_basics(void)
 {
-    kt_section(0, "mutex basics");
+    kt_section(3, "mutex basics");
 
     kt_check(os_mutex_init(&g_mtx) == 0, "mutex_init");
     kt_check(os_mutex_init(NULL) == -1, "init NULL rejected");
     kt_check(os_mutex_lock(&g_mtx) == 0, "lock");
     kt_check(os_mutex_lock(&g_mtx) == -1, "recursive lock rejected");
 
-    // Unlock by a non-owner must be rejected (worker tries while we hold it).
+    // Unlock by a non owner must be rejected (worker tries while we hold it)
     g_worker_ret = 0u;
     kt_start_high(job_unlock_not_owner);
     kt_wait_high();
@@ -59,7 +59,7 @@ static void test_mutex_basics(void)
 
 static void test_mutex_handoff(void)
 {
-    kt_section(1, "mutex contention handoff");
+    kt_section(4, "mutex contention handoff");
 
     os_mutex_lock(&g_mtx);
     g_flag = 0u;
@@ -68,33 +68,30 @@ static void test_mutex_handoff(void)
     kt_check(g_flag == 0u, "HIGH blocked on held mutex");
     os_mutex_unlock(&g_mtx);
     // Ownership transfers inside unlock and the HIGH waiter preempts us
-    // (HIGH > the runner's MEDIUM) before os_mutex_unlock returns.
+    // (HIGH > the runner's MEDIUM) before os_mutex_unlock returns
     kt_check(g_flag == 1u, "unlock handed off and preempted");
     kt_wait_high();
 }
 
 static void test_priority_inheritance(void)
 {
-    kt_section(2, "priority inheritance");
+    kt_section(5, "priority inheritance");
 
-    // LOW holds the mutex, HIGH blocks on it, which must boost LOW above
-    // this MEDIUM runner. We then spin WITHOUT yielding: the flag can
-    // only get set if boosted-LOW preempts us to finish its critical
-    // section. Without inheritance this times out.
+    // HIGH blocking on the mutex must boost the LOW holder above this MEDIUM
+    // runner. We spin without yielding, only a boosted LOW can set the flag.
     g_low_release = 0u;
     g_flag = 0u;
 
     kt_start_low(job_low_pi);
     os_sem_take(&g_low_locked); // blocks us, letting LOW run and lock
 
-    g_low_release = 1u; // set BEFORE high blocks, so boosted-LOW finishes unaided
+    g_low_release = 1u; // set BEFORE high blocks, so boosted LOW finishes unaided
     kt_start_high(job_lock_flag_unlock); // HIGH preempts, blocks on mutex, boosts LOW
 
-    bool ok = kt_spin_until(&g_flag); // MEDIUM spin, no yield
+    bool ok = kt_spin_until(&g_flag, 20000u); // MEDIUM spin, no yield
     kt_check(ok, "boosted LOW ran under spinning MEDIUM");
     if (!ok) {
-        // No inheritance: let LOW drain at its own priority so the suite
-        // can continue.
+        // No inheritance, so let LOW drain at its own priority and move on
         os_delay_ticks(5);
     }
     kt_wait_high();

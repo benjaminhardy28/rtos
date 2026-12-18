@@ -61,3 +61,31 @@ jobs:
             --elf build/rtos.elf \
             --platform scripts/renode/stm32f103.repl \
             --renode "$HOME/renode_portable/renode"
+
+  kernel-tests:
+    name: kernel tests (stm32f103, Renode)
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install arm-none-eabi-gcc
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+
+      - name: Build kernel test suite (stm32f103)
+        run: make build BOARD=stm32f103 APP_SRC=tests/kernel_test.c
+
+      - name: Install Renode (portable)
+        run: |
+          mkdir -p "$HOME/renode_portable"
+          curl -fsSL -o /tmp/renode.tar.gz \
+            "https://github.com/renode/renode/releases/download/v${RENODE_VERSION}/renode-${RENODE_VERSION}.linux-portable.tar.gz"
+          tar xf /tmp/renode.tar.gz -C "$HOME/renode_portable" --strip-components=1
+          echo "$HOME/renode_portable" >> "$GITHUB_PATH"
+
+      - name: Run kernel test suite
+        run: |
+          python3 scripts/ci/kernel_test_run.py \
+            --elf build/rtos.elf \
+            --platform scripts/renode/stm32f103.repl \
+            --renode "$HOME/renode_portable/renode"

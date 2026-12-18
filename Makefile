@@ -84,7 +84,15 @@ endif
 
 OBJS := $(SRCS:%.c=$(BUILD_DIR)/%.o)
 
-.PHONY: build check-board bench-sched renode renode-debug debug sections segments symbols disasm clean
+.PHONY: build check-board bench-sched kernel-test renode renode-debug debug sections segments symbols disasm clean
+
+# Build the on target kernel test suite and run it headless under Renode,
+# reading results from the KTES RAM block with the same script CI uses.
+kernel-test:
+	$(MAKE) build BOARD=stm32f103 APP_SRC=tests/kernel_test.c
+	python3 scripts/ci/kernel_test_run.py \
+		--elf $(ELF) \
+		--platform scripts/renode/stm32f103.repl
 
 # ---------- Build ----------
 BOARD_MARKER := $(BUILD_DIR)/.board_marker

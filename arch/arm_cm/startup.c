@@ -25,6 +25,7 @@ void SVC_Handler(void)        __attribute__((weak, alias("Default_Handler")));
 void DebugMon_Handler(void)   __attribute__((weak, alias("Default_Handler")));
 void PendSV_Handler(void)     __attribute__((weak, alias("Default_Handler")));
 void SysTick_Handler(void)    __attribute__((weak, alias("Default_Handler")));
+void EXTI2_IRQHandler(void)   __attribute__((weak, alias("Default_Handler")));
 
 __attribute__((section(".isr_vector"))) // place vector table in special section for vector table, defined at address 0x0
 const isr_t isr_vector[] = {
@@ -40,7 +41,18 @@ const isr_t isr_vector[] = {
   DebugMon_Handler,
   0,
   PendSV_Handler,
-  SysTick_Handler
+  SysTick_Handler,
+  // External interrupts (STM32F103 positions). Only EXTI2 is named today,
+  // software pended by tests/kernel_test.c via NVIC_ISPR as a test interrupt.
+  Default_Handler,  // 0 WWDG
+  Default_Handler,  // 1 PVD
+  Default_Handler,  // 2 TAMPER
+  Default_Handler,  // 3 RTC
+  Default_Handler,  // 4 FLASH
+  Default_Handler,  // 5 RCC
+  Default_Handler,  // 6 EXTI0
+  Default_Handler,  // 7 EXTI1
+  EXTI2_IRQHandler  // 8 EXTI2
 };
 
 static void os_copy_words(uint32_t *dst, const uint32_t *src, uint32_t *end)
